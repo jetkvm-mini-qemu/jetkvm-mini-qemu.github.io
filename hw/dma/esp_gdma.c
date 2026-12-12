@@ -9,6 +9,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/log.h"
 #include "qemu/error-report.h"
 #include "system/dma.h"
 #include "hw/core/sysbus.h"
@@ -146,6 +147,20 @@ static void esp_gdma_reset_fifo(DmaConfigState* s)
  *
  * @returns true if the transfer was a success, false else
  */
+/* Guest address of the first descriptor of a channel, from its link register */
+static uint32_t esp_gdma_head_addr(ESPGdmaState *s, uint32_t dir, uint32_t chan)
+{
+    ESPGdmaClass *klass = ESP_GDMA_GET_CLASS(s);
+    DmaConfigState *state = &s->ch_conf[dir][chan];
+
+    if (klass->link_addr) {
+        return klass->link_addr(s, dir, chan);
+    }
+    return ((klass->ram_addr >> 20) << 20) |
+           (dir == ESP_GDMA_OUT_IDX ? FIELD_EX32(state->link, GDMA_OUT_LINK, ADDR)
+                                    : FIELD_EX32(state->link, GDMA_IN_LINK, ADDR));
+}
+
 static bool esp_gdma_read_descr(ESPGdmaState *s, uint32_t addr, GdmaLinkedList* out)
 {
     MemTxResult res = dma_memory_read(&s->dma_as, addr, out, sizeof(GdmaLinkedList), MEMTXATTRS_UNSPECIFIED);
@@ -278,18 +293,30 @@ bool esp_gdma_get_channel_periph(ESPGdmaState *s, GdmaPeripheral periph, int dir
 
     const uint32_t sel = class->periph_sel ? class->periph_sel(periph) : periph;
 
-    /* Check all the channels of the GDMA */
+    /* The peripheral is wired to the channel whose PERI_SEL selects it. Prefer
+     * a started channel among those (a released channel may keep a stale
+     * selection), but never pick a channel only because it was started: that
+     * channel may belong to another peripheral, and its descriptors are not
+     * this peripheral's data. */
+    int candidate = -1;
     for (int i = 0; i < class->m_channel_count; i++) {
-        /* IN/OUT PERI registers have the same organization, can use any macro.
-         * Look for the channel that was configured with the given peripheral. It must be marked as "started" too */
-        if ( FIELD_EX32(s->ch_conf[dir][i].peripheral, GDMA_PERI_SEL, PERI_SEL) == sel ||
-             FIELD_EX32(s->ch_conf[dir][i].link, GDMA_OUT_LINK, START)) {
-
+        if (FIELD_EX32(s->ch_conf[dir][i].peripheral, GDMA_PERI_SEL, PERI_SEL) != sel) {
+            continue;
+        }
+        const uint32_t link = s->ch_conf[dir][i].link;
+        if (dir == ESP_GDMA_OUT_IDX ? FIELD_EX32(link, GDMA_OUT_LINK, START)
+                                    : FIELD_EX32(link, GDMA_IN_LINK, START)) {
             *chan = i;
             return true;
         }
+        if (candidate < 0) {
+            candidate = i;
+        }
     }
-
+    if (candidate >= 0) {
+        *chan = candidate;
+        return true;
+    }
     return false;
 }
 
@@ -309,7 +336,7 @@ bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint
                                              R_GDMA_INTERRUPT_OUT_EOF_MASK);
 
     /* Get the guest DRAM address */
-    uint32_t out_addr = ((ESP_GDMA_GET_CLASS(s)->ram_addr >> 20) << 20) | FIELD_EX32(state->link, GDMA_OUT_LINK, ADDR);
+    uint32_t out_addr = esp_gdma_head_addr(s, ESP_GDMA_OUT_IDX, chan);
 
     /* Boolean to mark whether we need to check the owner for in and out buffers */
     const bool owner_check_out = FIELD_EX32(state->conf1, GDMA_OUT_CONF1, CHECK_OWNER);
@@ -347,6 +374,9 @@ bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint
 
         valid = esp_gdma_read_guest(s, out_list.buf_addr, buffer + consumed, min);
         if (!valid) {
+            qemu_log_mask(LOG_GUEST_ERROR, "gdma: chan %u read 0x%x+%u failed "
+                          "(%u/%u bytes)\n", chan, out_list.buf_addr, min,
+                          consumed, size);
             esp_gdma_set_status(&state->int_state, R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK);
             error = true;
             break;
@@ -380,6 +410,20 @@ bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint
 
             /* Only check the valid flag and the owner if we don't have to exit the loop*/
             if ( !exit_loop && (!valid || (owner_check_out && !out_list.config.owner)) ) {
+                qemu_log_mask(LOG_GUEST_ERROR, "gdma: chan %u chain ends at 0x%x "
+                              "valid=%d owner=%d after %u/%u bytes\n", chan,
+                              out_addr, valid, out_list.config.owner,
+                              consumed, size);
+                if (qemu_loglevel_mask(LOG_GUEST_ERROR)) {
+                    uint32_t a = esp_gdma_head_addr(s, ESP_GDMA_OUT_IDX, chan);
+                    for (int k = 0; k < 8 && a; k++) {
+                        uint32_t w[3];
+                        dma_memory_read(&s->dma_as, a, w, sizeof(w), MEMTXATTRS_UNSPECIFIED);
+                        qemu_log("  desc 0x%08x: dw0=0x%08x buf=0x%08x next=0x%08x\n",
+                                 a, w[0], w[1], w[2]);
+                        a = w[2];
+                    }
+                }
                 esp_gdma_set_status(&state->int_state, R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK);
                 error = true;
             }
@@ -430,7 +474,7 @@ bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uin
                                              R_GDMA_INTERRUPT_IN_SUC_EOF_MASK);
 
     /* Get highest 12 bits of the DRAM address */
-    uint32_t in_addr = ((ESP_GDMA_GET_CLASS(s)->ram_addr >> 20) << 20) | FIELD_EX32(state->link, GDMA_IN_LINK, ADDR);
+    uint32_t in_addr = esp_gdma_head_addr(s, ESP_GDMA_IN_IDX, chan);
 
     /* Boolean to mark whether we need to check the owner for in buffers */
     const bool owner_check_in = FIELD_EX32(state->conf1, GDMA_IN_CONF1, CHECK_OWNER);
@@ -585,13 +629,13 @@ static void esp_gdma_check_and_start_mem_transfer(ESPGdmaState *s, uint32_t chan
         uint32_t in_addr = high;
 
         if (out_start) {
-            out_addr |= FIELD_EX32(state_out->link, GDMA_OUT_LINK, ADDR);
+            out_addr = esp_gdma_head_addr(s, ESP_GDMA_OUT_IDX, chan);
         } else {
             esp_gdma_get_restart_buffer(s, chan, ESP_GDMA_OUT_IDX, &out_addr);
         }
 
         if (in_start) {
-            in_addr |= FIELD_EX32(state_in->link, GDMA_IN_LINK, ADDR);
+            in_addr = esp_gdma_head_addr(s, ESP_GDMA_IN_IDX, chan);
         } else {
             esp_gdma_get_restart_buffer(s, chan, ESP_GDMA_IN_IDX, &in_addr);
         }

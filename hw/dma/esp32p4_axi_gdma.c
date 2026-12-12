@@ -185,6 +185,13 @@ static void axi_gdma_reset_hold(Object *obj, ResetType type)
     memset(s->conf0, 0, sizeof(s->conf0));
 }
 
+/* The AXI-GDMA link address register (LINK2) holds the full 32-bit address,
+ * so descriptors may live anywhere, PSRAM included. */
+static uint32_t axi_gdma_link_addr(ESPGdmaState *g, uint32_t dir, uint32_t chan)
+{
+    return ESP32P4_AXI_GDMA(g)->link2[dir][chan];
+}
+
 static void axi_gdma_class_init(ObjectClass *klass, const void *data)
 {
     ESPGdmaClass *gdma = ESP_GDMA_CLASS(klass);
@@ -193,6 +200,7 @@ static void axi_gdma_class_init(ObjectClass *klass, const void *data)
     gdma->m_channel_count = ESP32P4_AXI_GDMA_CHANNEL_COUNT;
     gdma->ram_addr = AXI_GDMA_RAM_ADDR;
     gdma->periph_sel = axi_gdma_periph_sel;
+    gdma->link_addr = axi_gdma_link_addr;
     resettable_class_set_parent_phases(RESETTABLE_CLASS(klass), NULL, axi_gdma_reset_hold, NULL,
                                        &axi->parent_phases);
 }

@@ -134,6 +134,11 @@ typedef struct ESPGdmaClass {
 
     /* Virtual methods */
     /**
+     * @brief Full guest address of a channel's first descriptor (link register).
+     *        If NULL, the link register's address field is relative to ram_addr.
+     */
+    uint32_t (*link_addr)(ESPGdmaState *s, uint32_t dir, uint32_t chan);
+    /**
      * @brief Checks if the given peripheral, from GdmaPeripheral enumeration, is invalid/reserved.
      *        If NULL, all the peripherals are considered valid.
      */
