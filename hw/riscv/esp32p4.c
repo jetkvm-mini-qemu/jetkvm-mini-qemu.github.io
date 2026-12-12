@@ -718,9 +718,12 @@ static void esp32p4_machine_init(MachineState *machine)
     /* GPIO + IO_MUX */
     {
         sysbus_realize(SYS_BUS_DEVICE(&ms->gpio), &error_fatal);
+        /* region 2: the full P4 GPIO registers (57 pads, interrupts) */
         MemoryRegion *mr =
-            sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->gpio), 0);
+            sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->gpio), 2);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ms->gpio), 0,
+                           esp32p4_intmatrix_in(ms, P4_ETS_GPIO_INTR0_SOURCE));
         MemoryRegion *iomux =
             sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->gpio), 1);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_IO_MUX_BASE,

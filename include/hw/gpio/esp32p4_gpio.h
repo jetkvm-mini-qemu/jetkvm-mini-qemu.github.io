@@ -19,8 +19,18 @@
 /* bit3 set for SPI_FAST_FLASH_BOOT */
 #define ESP32P4_STRAP_MODE_FLASH_BOOT 0x30f
 
+#define ESP32P4_GPIO_PINS 57
+
 typedef struct ESP32P4GPIOState {
     ESP32C3GPIOState parent;
+
+    MemoryRegion iomem;
+    uint32_t out[2], enable[2], status[2];
+    uint32_t pin[ESP32P4_GPIO_PINS];
+    uint32_t ext_driven[2], ext_level[2];   /* levels driven by board models */
+    uint32_t last_level[2], last_out[2];
+    uint32_t regs[0x1000 / 4];              /* matrix selections, etc. */
+    qemu_irq pin_out[ESP32P4_GPIO_PINS];
 } ESP32P4GPIOState;
 
 typedef struct ESP32P4GPIOClass {
