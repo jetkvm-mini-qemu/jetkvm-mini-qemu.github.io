@@ -42,6 +42,7 @@ system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files(
   'esp32p4_psram_mem.c',
   'esp32p4_gpspi.c',
   'tc358743.c',
+  'esp32p4_h264.c',
   'esp32p4_hp_sys_clkrst.c',
   'esp32p4_hp_system.c',
   'esp32p4_lp.c',

@@ -960,6 +960,18 @@ static void esp32p4_machine_init(MachineState *machine)
         i2c_slave_create_simple(bus, "tc358743", 0x0f);
     }
 
+    /* H.264 encoder (core + dedicated DMA) */
+    {
+        DeviceState *dev = qdev_new("esp32p4.h264");
+        SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+        sysbus_realize_and_unref(sbd, &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, 0x50084000,
+                                            sysbus_mmio_get_region(sbd, 0), 0);
+        memory_region_add_subregion_overlap(sys_mem, 0x500A7000,
+                                            sysbus_mmio_get_region(sbd, 1), 0);
+        sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, 126));
+    }
+
     /* GPSPI2/GPSPI3: transactions complete at once (no attached device) */
     {
         static const struct { hwaddr base; int irq_source; } gpspi[] = {
