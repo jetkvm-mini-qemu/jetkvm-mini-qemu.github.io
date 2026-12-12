@@ -73,11 +73,21 @@ static void p4_setbit(uint32_t *v, int n, bool on)
     }
 }
 
+/* GPIO matrix: FUNCn_OUT_SEL_CFG, the signal a pad outputs */
+#define R_FUNC_OUT_SEL(n)   (0x558 + 4 * (n))
+#define OUT_SEL_GPIO        0x100       /* the GPIO_OUT register bit */
+
 /* Pad level: driven by the output, by a board model, or the pull-up */
 static bool p4_level(ESP32P4GPIOState *s, int n)
 {
     Esp32GpioState *b = ESP32_GPIO(s);
+    uint32_t sel = s->regs[R_FUNC_OUT_SEL(n) / 4] & 0x1ff;
 
+    /* A pad given to a peripheral's bidirectional line (e.g. SDIO DAT1,
+     * which the card pulls low to interrupt) reads what the board drives. */
+    if (p4_bit(s->ext_driven, n) && sel != OUT_SEL_GPIO && sel != 0) {
+        return p4_bit(s->ext_level, n);
+    }
     if (p4_bit(s->enable, n)) {
         return p4_bit(s->out, n);
     }
