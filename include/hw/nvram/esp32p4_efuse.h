@@ -10,6 +10,7 @@
 #pragma once
 
 #include "esp32c3_efuse.h"
+#include "net/net.h"
 
 #define TYPE_ESP32P4_EFUSE "nvram.esp32p4.efuse"
 #define ESP32P4_EFUSE(obj)           OBJECT_CHECK(ESP32P4EfuseState, (obj), TYPE_ESP32P4_EFUSE)
@@ -33,6 +34,8 @@ REG32(EFUSE_P4_RD_MAC_SYS_2, 0x4C)
 
 typedef struct ESP32P4EfuseState {
     ESP32C3EfuseState parent;
+    /* Factory (base) MAC address used when no eFuse file is given */
+    MACAddr mac;
 } ESP32P4EfuseState;
 
 typedef struct ESP32P4EfuseClass {

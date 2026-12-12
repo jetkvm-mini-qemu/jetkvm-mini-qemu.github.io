@@ -16,6 +16,8 @@
 #include "qemu/osdep.h"
 #include "qemu/module.h"
 #include "hw/nvram/esp32p4_efuse.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/core/qdev-properties-system.h"
 
 static void esp32p4_efuse_realize(DeviceState *dev, Error **errp)
 {
@@ -41,14 +43,39 @@ static void esp32p4_efuse_realize(DeviceState *dev, Error **errp)
         s->efuses.blocks.rd_mac_spi_sys_2 = mac_sys_2;
         s->efuses_internal.blocks.rd_mac_spi_sys_2 = mac_sys_2;
 
+        /* Factory MAC, stored most significant byte last */
+        const uint8_t *m = ESP32P4_EFUSE(dev)->mac.a;
+        const uint32_t mac0 = m[5] | m[4] << 8 | m[3] << 16 | (uint32_t)m[2] << 24;
+        const uint32_t mac1 = m[1] | m[0] << 8;
+        s->efuses.blocks.rd_mac_spi_sys_0 = mac0;
+        s->efuses_internal.blocks.rd_mac_spi_sys_0 = mac0;
+        s->efuses.blocks.rd_mac_spi_sys_1 |= mac1;
+        s->efuses_internal.blocks.rd_mac_spi_sys_1 |= mac1;
+
         memcpy(s->mirror, &s->efuses.blocks, sizeof(ESPEfuseBlocks));
     }
+}
+
+/*
+ * Factory (base) MAC used without an eFuse file. The default is QEMU's usual
+ * NIC address; firmwares derive their interface MACs from it.
+ */
+static const Property esp32p4_efuse_properties[] = {
+    DEFINE_PROP_MACADDR("mac", ESP32P4EfuseState, mac),
+};
+
+static void esp32p4_efuse_init(Object *obj)
+{
+    static const uint8_t def[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
+    memcpy(ESP32P4_EFUSE(obj)->mac.a, def, 6);
 }
 
 static void esp32p4_efuse_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     ESP32P4EfuseClass *p4_efuse = ESP32P4_EFUSE_CLASS(klass);
+
+    device_class_set_props(dc, esp32p4_efuse_properties);
 
     device_class_set_parent_realize(dc, esp32p4_efuse_realize,
                                     &p4_efuse->parent_realize);
@@ -58,6 +85,7 @@ static const TypeInfo esp32p4_efuse_info = {
     .name = TYPE_ESP32P4_EFUSE,
     .parent = TYPE_ESP32C3_EFUSE,
     .instance_size = sizeof(ESP32P4EfuseState),
+    .instance_init = esp32p4_efuse_init,
     .class_init = esp32p4_efuse_class_init,
     .class_size = sizeof(ESP32P4EfuseClass),
 };
