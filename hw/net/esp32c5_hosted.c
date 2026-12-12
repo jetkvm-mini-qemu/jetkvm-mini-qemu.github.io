@@ -114,7 +114,7 @@ struct Esp32C5HostedState {
     Esp32P4SdmmcState *sdmmc;
     uint32_t slot;
     char *networks_prop;
-    QEMUTimer *timer;
+    QEMUTimer *scan_timer, *connect_timer;
 
     /* pins */
     bool en, boot;
@@ -154,7 +154,6 @@ struct Esp32C5HostedState {
     uint8_t sta_ssid[33];
     uint8_t sta_password[65];
     int connected;                  /* network index, -1 if not */
-    int pending;                    /* timer action */
     uint32_t scan_id;
     int scan_hits[MAX_NETWORKS];  /* networks the last scan found */
     int nscan_hits;
@@ -171,7 +170,9 @@ struct Esp32C5HostedState {
     GByteArray *acl_rx;             /* L2CAP frame being reassembled */
 };
 
-enum { PEND_NONE, PEND_SCAN_DONE, PEND_CONNECT };
+/* Bounds on what the host or the phone can make the model buffer */
+#define MAX_TO_HOST         256         /* packets waiting for the host */
+#define MAX_HOST_PACKET     (64 * 1024) /* one host write, one serial message */
 
 static void c5_log(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
 static void c5_log(const char *fmt, ...)
@@ -239,57 +240,57 @@ typedef struct PbField {
     size_t len;
 } PbField;
 
+/* A varint; false if the message ends inside it or it is over 10 bytes */
+static bool pb_get_varint(const uint8_t **p, const uint8_t *end, uint64_t *out)
+{
+    uint64_t v = 0;
+
+    for (int shift = 0; shift < 64; shift += 7) {
+        if (*p >= end) {
+            return false;
+        }
+        uint8_t c = *(*p)++;
+        v |= (uint64_t)(c & 0x7f) << shift;
+        if (!(c & 0x80)) {
+            *out = v;
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool pb_next(const uint8_t **p, const uint8_t *end, PbField *f)
 {
-    uint64_t key = 0, v = 0;
-    int shift = 0;
+    uint64_t key, v;
 
-    if (*p >= end) {
+    if (!pb_get_varint(p, end, &key)) {
         return false;
-    }
-    while (*p < end) {
-        uint8_t c = *(*p)++;
-        key |= (uint64_t)(c & 0x7f) << shift;
-        shift += 7;
-        if (!(c & 0x80)) {
-            break;
-        }
     }
     f->num = key >> 3;
     f->wt = key & 7;
+    f->v = 0;
+    f->p = NULL;
+    f->len = 0;
     switch (f->wt) {
     case 0:
-        shift = 0;
-        while (*p < end) {
-            uint8_t c = *(*p)++;
-            v |= (uint64_t)(c & 0x7f) << shift;
-            shift += 7;
-            if (!(c & 0x80)) {
-                break;
-            }
-        }
-        f->v = v;
-        return true;
+        return pb_get_varint(p, end, &f->v);
     case 2:
-        shift = 0;
-        while (*p < end) {
-            uint8_t c = *(*p)++;
-            v |= (uint64_t)(c & 0x7f) << shift;
-            shift += 7;
-            if (!(c & 0x80)) {
-                break;
-            }
+        if (!pb_get_varint(p, end, &v) || v > (uint64_t)(end - *p)) {
+            return false;
         }
         f->p = *p;
-        f->len = MIN(v, (uint64_t)(end - *p));
-        *p += f->len;
+        f->len = v;
+        *p += v;
         return true;
     case 5:
-        *p += 4;
-        return *p <= end;
-    case 1:
-        *p += 8;
-        return *p <= end;
+    case 1: {
+        size_t n = f->wt == 5 ? 4 : 8;
+        if ((size_t)(end - *p) < n) {
+            return false;
+        }
+        *p += n;
+        return true;
+    }
     default:
         return false;
     }
@@ -327,6 +328,9 @@ static void c5_queue_packet(Esp32C5HostedState *s, uint8_t if_type,
                             uint8_t flags, uint8_t pkt_type,
                             const uint8_t *data, size_t len)
 {
+    if (s->mode != C5_APP || g_queue_get_length(&s->to_host) >= MAX_TO_HOST) {
+        return;
+    }
     GByteArray *b = g_byte_array_sized_new(HDR_LEN + len);
     uint8_t h[HDR_LEN] = { 0 };
 
@@ -517,58 +521,56 @@ static void c5_disconnected(Esp32C5HostedState *s, const uint8_t *ssid,
     c5_event(s, EV_STA_DISCONNECTED, b);
 }
 
-static void c5_timer_cb(void *opaque)
+static void c5_scan_done(void *opaque)
 {
     Esp32C5HostedState *s = opaque;
-    int what = s->pending;
-    s->pending = PEND_NONE;
-
-    if (what == PEND_SCAN_DONE) {
-        g_autoptr(GByteArray) d = g_byte_array_new();
-        g_autoptr(GByteArray) b = g_byte_array_new();
-        pb_uint(d, 2, s->nscan_hits);
-        pb_uint(d, 3, s->scan_id);
-        pb_sub(b, 2, d);
-        c5_event(s, EV_STA_SCAN_DONE, b);
-        if (c5_debug()) {
-            c5_log("scan done: %d network(s)", s->nscan_hits);
-        }
-    } else if (what == PEND_CONNECT) {
-        int i = c5_find_network(s, s->sta_ssid);
-        if (i < 0) {
-            c5_log("connect to \"%s\": no such network", s->sta_ssid);
-            c5_disconnected(s, s->sta_ssid, REASON_NO_AP_FOUND, 0);
-            return;
-        }
-        if (strcmp((const char *)s->sta_password, s->net[i].password)) {
-            c5_log("connect to \"%s\": wrong password", s->sta_ssid);
-            c5_disconnected(s, s->sta_ssid, REASON_4WAY_HANDSHAKE_TIMEOUT,
-                            s->net[i].rssi);
-            return;
-        }
-        s->connected = i;
-        g_autoptr(GByteArray) d = g_byte_array_new();
-        g_autoptr(GByteArray) b = g_byte_array_new();
-        uint8_t bssid[6];
-        c5_bssid(i, bssid);
-        pb_bytes(d, 1, s->net[i].ssid, strlen(s->net[i].ssid));
-        pb_uint(d, 2, strlen(s->net[i].ssid));
-        pb_bytes(d, 3, bssid, 6);
-        pb_uint(d, 4, s->net[i].channel);
-        pb_int(d, 5, s->net[i].password[0] ? 3 : 0);
-        pb_int(d, 6, 1);
-        pb_sub(b, 2, d);
-        c5_event(s, EV_STA_CONNECTED, b);
-        c5_log("connected to \"%s\" (channel %d)", s->net[i].ssid,
-               s->net[i].channel);
-        qemu_flush_queued_packets(qemu_get_queue(s->nic));
+    g_autoptr(GByteArray) d = g_byte_array_new();
+    g_autoptr(GByteArray) b = g_byte_array_new();
+    pb_uint(d, 2, s->nscan_hits);
+    pb_uint(d, 3, s->scan_id);
+    pb_sub(b, 2, d);
+    c5_event(s, EV_STA_SCAN_DONE, b);
+    if (c5_debug()) {
+        c5_log("scan done: %d network(s)", s->nscan_hits);
     }
 }
 
-static void c5_schedule(Esp32C5HostedState *s, int what, int ms)
+static void c5_connect_done(void *opaque)
 {
-    s->pending = what;
-    timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + ms);
+    Esp32C5HostedState *s = opaque;
+    int i = c5_find_network(s, s->sta_ssid);
+    if (i < 0) {
+        c5_log("connect to \"%s\": no such network", s->sta_ssid);
+        c5_disconnected(s, s->sta_ssid, REASON_NO_AP_FOUND, 0);
+        return;
+    }
+    if (strcmp((const char *)s->sta_password, s->net[i].password)) {
+        c5_log("connect to \"%s\": wrong password", s->sta_ssid);
+        c5_disconnected(s, s->sta_ssid, REASON_4WAY_HANDSHAKE_TIMEOUT,
+                        s->net[i].rssi);
+        return;
+    }
+    s->connected = i;
+    g_autoptr(GByteArray) d = g_byte_array_new();
+    g_autoptr(GByteArray) b = g_byte_array_new();
+    uint8_t bssid[6];
+    c5_bssid(i, bssid);
+    pb_bytes(d, 1, s->net[i].ssid, strlen(s->net[i].ssid));
+    pb_uint(d, 2, strlen(s->net[i].ssid));
+    pb_bytes(d, 3, bssid, 6);
+    pb_uint(d, 4, s->net[i].channel);
+    pb_int(d, 5, s->net[i].password[0] ? 3 : 0);
+    pb_int(d, 6, 1);
+    pb_sub(b, 2, d);
+    c5_event(s, EV_STA_CONNECTED, b);
+    c5_log("connected to \"%s\" (channel %d)", s->net[i].ssid,
+           s->net[i].channel);
+    qemu_flush_queued_packets(qemu_get_queue(s->nic));
+}
+
+static void c5_schedule(QEMUTimer *t, int ms)
+{
+    timer_mod(t, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + ms);
 }
 
 /* ---------------- RPC ---------------- */
@@ -632,14 +634,17 @@ static void c5_rpc(Esp32C5HostedState *s, const uint8_t *msg, size_t len)
     case 0x119:                                     /* WifiStop */
         s->started = false;
         s->connected = -1;
+        timer_del(s->scan_timer);
+        timer_del(s->connect_timer);
         c5_rpc_send(s, RPC_RESP, id + RPC_RESP_OFFSET, uid, r);
         c5_wifi_event(s, WIFI_EVENT_STA_STOP);
         return;
     case 0x11a:                                     /* WifiConnect */
         c5_log("connect to \"%s\"", s->sta_ssid);
-        c5_schedule(s, PEND_CONNECT, 800);
+        c5_schedule(s->connect_timer, 800);
         break;
     case 0x11b:                                     /* WifiDisconnect */
+        timer_del(s->connect_timer);
         if (s->connected >= 0) {
             int i = s->connected;
             s->connected = -1;
@@ -696,15 +701,15 @@ static void c5_rpc(Esp32C5HostedState *s, const uint8_t *msg, size_t len)
             }
         }
         s->scan_id++;
-        c5_schedule(s, PEND_SCAN_DONE, channel ? 40 : 400);
+        c5_schedule(s->scan_timer, channel ? 40 : 400);
         break;
     }
     case 0x120:                                     /* WifiScanGetApNum */
         pb_int(r, 2, s->nscan_hits);
         break;
     case 0x121: {                                   /* WifiScanGetApRecords */
-        int want = pb_find(req, req_len, 1, &f) ? (int)f.v : s->nscan_hits;
-        int n = MIN(want, s->nscan_hits);
+        uint64_t want = pb_find(req, req_len, 1, &f) ? f.v : s->nscan_hits;
+        int n = MIN(want, (uint64_t)s->nscan_hits);
         pb_int(r, 2, n);
         for (int i = 0; i < n; i++) {
             g_autoptr(GByteArray) rec = g_byte_array_new();
@@ -776,6 +781,10 @@ static void c5_host_packet(Esp32C5HostedState *s, const uint8_t *b, size_t n)
 
     switch (if_type) {
     case IF_SERIAL:
+        if (s->serial->len + len > MAX_HOST_PACKET) {
+            g_byte_array_set_size(s->serial, 0);    /* lost fragments */
+            return;
+        }
         g_byte_array_append(s->serial, data, len);
         if (flags & FLAG_MORE_FRAGMENT) {
             return;
@@ -903,6 +912,7 @@ static void ble_disconnect(Esp32C5HostedState *s, uint8_t reason)
         return;
     }
     s->ble_connected = false;
+    g_byte_array_set_size(s->acl_rx, 0);
     uint8_t p[4] = { 0, BLE_HANDLE & 0xff, BLE_HANDLE >> 8, reason };
     ble_event(s, 0x05, p, 4);
     air_printf(s, "disconnected %u\n", reason);
@@ -927,6 +937,11 @@ static void ble_acl_from_host(Esp32C5HostedState *s, const uint8_t *d, size_t n)
 
     if (pb != 1) {                      /* start of an L2CAP frame */
         g_byte_array_set_size(s->acl_rx, 0);
+    } else if (!s->acl_rx->len) {
+        return;                         /* continuation of nothing */
+    }
+    if (!s->ble_connected || handle != BLE_HANDLE) {
+        return;
     }
     g_byte_array_append(s->acl_rx, data, len);
     if (s->acl_rx->len >= 4) {
@@ -964,14 +979,26 @@ static void ble_hci_command(Esp32C5HostedState *s, const uint8_t *d, size_t n)
         return;
     }
     uint16_t op = d[0] | d[1] << 8;
-    const uint8_t *p = d + 3;
     size_t plen = MIN(d[2], n - 3);
+    uint8_t p[256] = { 0 };         /* short parameters read as zeros */
     uint8_t r[72] = { 0 };          /* r[0]: status 0 */
+
+    memcpy(p, d + 3, plen);
 
     if (c5_debug()) {
         c5_log("HCI command 0x%04x (%zu bytes)", op, plen);
     }
     switch (op) {
+    case 0x0c03:                    /* Reset: no connection, no advertising */
+        if (s->ble_connected) {
+            s->ble_connected = false;
+            air_printf(s, "disconnected %u\n", 0x16);
+        }
+        s->adv_enabled = false;
+        s->adv_len = s->scan_rsp_len = 0;
+        g_byte_array_set_size(s->acl_rx, 0);
+        air_adv(s);
+        break;
     case 0x1001: {                  /* Read Local Version Information */
         uint8_t v[] = { 0, 0x0d, 0, 0, 0x0d, 0xe5, 0x02, 0, 0 };
         ble_cmd_complete(s, op, v, sizeof(v));
@@ -1140,11 +1167,15 @@ static void air_line(Esp32C5HostedState *s, char *line)
         size_t n = strlen(sp) / 2;
         g_autofree uint8_t *b = g_malloc(n + 1);
         for (size_t i = 0; i < n; i++) {
-            unsigned v;
-            sscanf(sp + 2 * i, "%2x", &v);
-            b[i] = v;
+            int hi = g_ascii_xdigit_value(sp[2 * i]);
+            int lo = g_ascii_xdigit_value(sp[2 * i + 1]);
+            if (hi < 0 || lo < 0) {
+                air_printf(s, "error bad hex\n");
+                return;
+            }
+            b[i] = hi << 4 | lo;
         }
-        if (s->ble_connected) {
+        if (s->ble_connected && cid <= 0xffff) {
             ble_acl_to_host(s, cid, b, n);
         }
     } else if (!strcmp(line, "state")) {
@@ -1305,6 +1336,8 @@ static void c5_power_on(Esp32C5HostedState *s)
     s->connected = -1;
     s->wifi_mode = 0;
     s->xfer.active = false;
+    timer_del(s->scan_timer);
+    timer_del(s->connect_timer);
     g_queue_clear_full(&s->to_host, (GDestroyNotify)g_byte_array_unref);
     if (s->cur) {
         g_byte_array_unref(s->cur);
@@ -1350,6 +1383,10 @@ static bool c5_command(void *opaque, uint8_t idx, uint32_t arg, uint32_t resp[4]
         bool raw = (arg >> 27) & 1;
         uint32_t a = (arg >> 9) & 0x1ffff;
         uint8_t v = arg & 0xff;
+        if (fn > 1) {
+            resp[0] = 0x1000 | 0x0200;          /* FUNCTION_NUMBER error */
+            return true;
+        }
         if (write) {
             if (fn == 0) {
                 c5_f0_write(s, a, v);
@@ -1367,6 +1404,11 @@ static bool c5_command(void *opaque, uint8_t idx, uint32_t arg, uint32_t resp[4]
     }
     case 53: {                                  /* IO_RW_EXTENDED: R5 */
         int fn = (arg >> 28) & 7;
+        if (fn > 1) {
+            s->xfer.active = false;
+            resp[0] = 0x2000 | 0x0200;          /* FUNCTION_NUMBER error */
+            return true;
+        }
         bool block = (arg >> 27) & 1;
         uint32_t count = arg & 0x1ff;
         s->xfer.active = true;
@@ -1451,6 +1493,10 @@ static void c5_write(void *opaque, const uint8_t *buf, size_t len)
         if (c5_debug()) {
             c5_log("cmd53 write fn %d addr 0x%x len %zu", s->xfer.fn, a, len);
         }
+        if (s->rx->len + len > MAX_HOST_PACKET) {
+            g_byte_array_set_size(s->rx, 0);
+            return;
+        }
         g_byte_array_append(s->rx, buf, len);
         if (a + len >= CMD53_END) {
             /* the write reached the end of the window: one packet */
@@ -1475,7 +1521,8 @@ static void c5_set_en(void *opaque, int n, int level)
         if (c5_debug()) {
             c5_log("boot: %s", s->boot ? "application" : "ROM download (not modelled)");
         }
-    } else if (!level) {
+    } else if (!level && s->en) {
+        c5_power_on(s);                 /* held in reset: everything lost */
         s->mode = C5_OFF;
         c5_update_irq(s);
     }
@@ -1535,12 +1582,17 @@ static void c5_realize(DeviceState *dev, Error **errp)
         .command = c5_command, .read = c5_read, .write = c5_write,
     };
 
+    if (s->slot >= ESP32P4_SDMMC_SLOTS) {
+        error_setg(errp, "slot must be below %d", ESP32P4_SDMMC_SLOTS);
+        return;
+    }
     c5_parse_networks(s);
     qemu_macaddr_default_if_unset(&s->conf.macaddr);
     s->nic = qemu_new_nic(&c5_net_info, &s->conf, object_get_typename(OBJECT(dev)),
                           dev->id, &dev->mem_reentrancy_guard, s);
     qemu_format_nic_info_str(qemu_get_queue(s->nic), s->conf.macaddr.a);
-    s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, c5_timer_cb, s);
+    s->scan_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, c5_scan_done, s);
+    s->connect_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, c5_connect_done, s);
     if (s->sdmmc) {
         Esp32P4SdmmcCard card = card_ops;
         card.opaque = s;
