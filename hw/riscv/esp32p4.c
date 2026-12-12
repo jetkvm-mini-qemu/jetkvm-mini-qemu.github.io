@@ -49,6 +49,7 @@
 #include "hw/misc/unimp.h"
 #include "hw/i2c/esp32_i2c.h"
 #include "hw/display/st7789.h"
+#include "hw/sd/esp32p4_sdmmc.h"
 #include "system/reset.h"
 #include "hw/char/esp32p4_uart.h"
 #include "hw/gpio/esp32p4_gpio.h"
@@ -948,6 +949,16 @@ static void esp32p4_machine_init(MachineState *machine)
 
     if (!ms->board_wifi) {
         esp32p4_init_emac(ms);
+    }
+
+    /* SD/MMC host (two slots); slot 0 is the TF card slot (empty) */
+    {
+        DeviceState *sd = qdev_new(TYPE_ESP32P4_SDMMC);
+        SysBusDevice *sbd = SYS_BUS_DEVICE(sd);
+        sysbus_realize_and_unref(sbd, &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, 0x50083000,
+                                            sysbus_mmio_get_region(sbd, 0), 0);
+        sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, 23));
     }
 
     /* High-speed USB OTG (DWC2, device mode) with a built-in USB host */
