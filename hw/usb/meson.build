@@ -93,3 +93,5 @@ endif
 system_ss.add(when: ['CONFIG_USB', 'CONFIG_XEN_BUS', libusb], if_true: files('xen-usb.c'))
 
 modules += { 'hw-usb': hw_usb_modules }
+
+system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files('esp32p4_usb_otg.c'))

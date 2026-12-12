@@ -941,6 +941,16 @@ static void esp32p4_machine_init(MachineState *machine)
 
     esp32p4_init_emac(ms);
 
+    /* High-speed USB OTG (DWC2, device mode) with a built-in USB host */
+    {
+        DeviceState *dev = qdev_new("esp32p4.usb_otg");
+        SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+        sysbus_realize_and_unref(sbd, &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, 0x50000000,
+                                            sysbus_mmio_get_region(sbd, 0), 0);
+        sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, 93));
+    }
+
     /* I2C0 with the HDMI bridge (TC358743 at 0x0f) of the JetKVM Mini */
     {
         DeviceState *dev = qdev_new(TYPE_ESP32_I2C);
