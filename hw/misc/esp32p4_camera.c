@@ -111,7 +111,7 @@ static bool cam_load_ppm(Esp32P4CameraState *s)
         return false;
     }
     if (sscanf(data, "P6 %u %u %u%n", &w, &h, &maxv, &off) != 3 ||
-        maxv != 255 || (gsize)off + 1 + (gsize)w * h * 3 > len) {
+        maxv != 255 || !w || !h || w > 16384 || h > 16384 || (gsize)off + 1 + (gsize)w * h * 3 > len) {
         error_report("esp32p4.camera: %s is not a binary 8-bit PPM (P6)",
                      s->image_path);
         return false;
@@ -183,9 +183,10 @@ static void cam_draw_base(Esp32P4CameraState *s)
     if (s->file_rgb) {
         for (int y = 0; y < H; y++) {
             for (int x = 0; x < W; x++) {
-                uint32_t fx = x * s->file_w / W, fy = y * s->file_h / H;
-                memcpy(s->rgb + (y * W + x) * 3,
-                       s->file_rgb + (fy * s->file_w + fx) * 3, 3);
+                uint32_t fx = (uint64_t)x * s->file_w / W;
+                uint32_t fy = (uint64_t)y * s->file_h / H;
+                memcpy(s->rgb + ((size_t)y * W + x) * 3,
+                       s->file_rgb + ((size_t)fy * s->file_w + fx) * 3, 3);
             }
         }
         return;
@@ -430,7 +431,10 @@ static void cam_frame_tick(void *opaque)
          * hadr = 64-bit words per line (12 bpp output). */
         uint32_t cfg = s->brg[0x14 / 4];
         uint32_t h = cfg & 0xfff, w = ((cfg >> 12) & 0xfff) * 8 * 2 / 3;
-        if (w < 16 || h < 16) {
+        /* 4:2:0 works on 2x2 pixel blocks; at most a 4K frame */
+        w &= ~1u;
+        h &= ~1u;
+        if (w < 16 || h < 16 || w > 3840 || h > 2160) {
             continue;
         }
         cam_prepare(s, w, h);
