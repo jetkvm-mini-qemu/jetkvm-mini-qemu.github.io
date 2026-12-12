@@ -172,7 +172,7 @@ static void h264_load_frame(Esp32P4H264State *s, uint32_t src, uint32_t w,
     /* 4: YUV420 packed O_UYY_E_VYY (line 0: U Y Y, line 1: V Y Y),
      * 3: YUV422 packed (Y U Y V), 5: GRAY; others are treated as GRAY. */
     if (color_space == 4) {
-        line_len = w * 3 / 2;
+        line_len = (w + 1) / 2 * 3;     /* U Y Y per pixel pair */
     } else if (color_space == 3) {
         line_len = w * 2;
     } else {
@@ -585,7 +585,7 @@ static void h264_encode_frame(Esp32P4H264State *s)
     uint32_t bs = bs_dsc[2];
     uint32_t bs_cap = ((bs_dsc[1] & 0x3fff) << 14) | (bs_dsc[0] & 0x3fff);
 
-    if (!mbw || !mbh || !ha || !va || !src || !bs) {
+    if (!mbw || !mbh || ha < 2 || va < 2 || !src || !bs) {
         qemu_log_mask(LOG_GUEST_ERROR, "esp32p4.h264: bad setup mb=%dx%d "
                       "pic=%ux%u src=0x%x bs=0x%x\n", mbw, mbh, ha, va, src, bs);
         s->coded_len = 0;
