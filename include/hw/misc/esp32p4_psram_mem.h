@@ -38,4 +38,9 @@ typedef struct {
     uint32_t mmu_item_index;
     uint32_t mmu_entries[ESP32P4_MMU_ENTRY_COUNT];
     uint32_t mmu_power_ctrl;
+    /* PSRAM MSPI1 (SPI1_MEM_S): the user-command port IDF uses to read the
+     * chip's mode registers and to run its write/read connection check. */
+    MemoryRegion mspi1_iomem;
+    uint32_t mspi1_regs[ESP32P4_PSRAM_MEM_IO_SIZE / 4];
+    uint8_t mode_regs[16];
 } ESP32P4PsramMemState;

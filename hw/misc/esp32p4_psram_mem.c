@@ -94,6 +94,126 @@ static const MemoryRegionOps esp32p4_psram_mem_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
+/*
+ * PSRAM MSPI1 user-command port (offsets from IDF spi1_mem_s_reg.h).
+ * A write of CMD.USR runs the transaction at once against the mode
+ * registers or the PSRAM backing store, then clears USR.
+ */
+#define A_MSPI1_CMD         0x000
+#define A_MSPI1_ADDR        0x004
+#define A_MSPI1_USER2       0x020
+#define A_MSPI1_MOSI_DLEN   0x024
+#define A_MSPI1_MISO_DLEN   0x028
+#define A_MSPI1_W0          0x058
+#define MSPI1_W_BYTES       64
+#define MSPI1_USR           (1u << 18)
+
+#define AP_HEX_SYNC_READ    0x0000
+#define AP_HEX_SYNC_WRITE   0x8080
+#define AP_HEX_REG_READ     0x4040
+#define AP_HEX_REG_WRITE    0xC0C0
+
+static void mspi1_w_get(ESP32P4PsramMemState *s, uint8_t *out, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        out[i] = s->mspi1_regs[A_MSPI1_W0 / 4 + i / 4] >> (8 * (i % 4));
+    }
+}
+
+static void mspi1_w_set(ESP32P4PsramMemState *s, const uint8_t *in, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        uint32_t *w = &s->mspi1_regs[A_MSPI1_W0 / 4 + i / 4];
+        unsigned shift = 8 * (i % 4);
+        *w = (*w & ~(0xFFu << shift)) | ((uint32_t)in[i] << shift);
+    }
+}
+
+static size_t mspi1_dlen_bytes(ESP32P4PsramMemState *s, hwaddr reg)
+{
+    size_t bits = (s->mspi1_regs[reg / 4] & 0x3FF) + 1;
+    size_t bytes = (bits + 7) / 8;
+    return bytes > MSPI1_W_BYTES ? MSPI1_W_BYTES : bytes;
+}
+
+static void mspi1_run(ESP32P4PsramMemState *s)
+{
+    uint16_t cmd = s->mspi1_regs[A_MSPI1_USER2 / 4] & 0xFFFF;
+    uint32_t addr = s->mspi1_regs[A_MSPI1_ADDR / 4];
+    uint8_t *ram = memory_region_get_ram_ptr(&s->psram);
+    uint64_t ram_size = memory_region_size(&s->psram);
+    uint8_t buf[MSPI1_W_BYTES];
+    size_t n;
+
+    switch (cmd) {
+    case AP_HEX_REG_READ:
+        n = mspi1_dlen_bytes(s, A_MSPI1_MISO_DLEN);
+        for (size_t i = 0; i < n; i++) {
+            buf[i] = s->mode_regs[(addr + i) % sizeof(s->mode_regs)];
+        }
+        mspi1_w_set(s, buf, n);
+        break;
+    case AP_HEX_REG_WRITE:
+        n = mspi1_dlen_bytes(s, A_MSPI1_MOSI_DLEN);
+        mspi1_w_get(s, buf, n);
+        for (size_t i = 0; i < n; i++) {
+            uint32_t mr = (addr + i) % sizeof(s->mode_regs);
+            if (mr != 1 && mr != 2 && mr != 3) {   /* MR1..MR3 are read-only */
+                s->mode_regs[mr] = buf[i];
+            }
+        }
+        break;
+    case AP_HEX_SYNC_READ:
+        n = mspi1_dlen_bytes(s, A_MSPI1_MISO_DLEN);
+        for (size_t i = 0; i < n; i++) {
+            buf[i] = ram[(addr + i) % ram_size];
+        }
+        mspi1_w_set(s, buf, n);
+        break;
+    case AP_HEX_SYNC_WRITE:
+        n = mspi1_dlen_bytes(s, A_MSPI1_MOSI_DLEN);
+        mspi1_w_get(s, buf, n);
+        for (size_t i = 0; i < n; i++) {
+            ram[(addr + i) % ram_size] = buf[i];
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static uint64_t esp32p4_psram_mspi1_read(void *opaque, hwaddr addr,
+                                         unsigned int size)
+{
+    ESP32P4PsramMemState *s = ESP32P4_PSRAM_MEM(opaque);
+
+    if (addr == 0x178) {    /* SMEM_AXI_ADDR_CTRL: FIFOs idle */
+        return P4_PSRAM_AXI_IDLE_BITS;
+    }
+    return s->mspi1_regs[(addr & (ESP32P4_PSRAM_MEM_IO_SIZE - 1)) / 4];
+}
+
+static void esp32p4_psram_mspi1_write(void *opaque, hwaddr addr,
+                                      uint64_t value, unsigned int size)
+{
+    ESP32P4PsramMemState *s = ESP32P4_PSRAM_MEM(opaque);
+
+    addr &= ESP32P4_PSRAM_MEM_IO_SIZE - 1;
+    if (addr == A_MSPI1_CMD && (value & MSPI1_USR)) {
+        mspi1_run(s);
+        value &= ~MSPI1_USR;
+    }
+    s->mspi1_regs[addr / 4] = (uint32_t)value;
+}
+
+static const MemoryRegionOps esp32p4_psram_mspi1_ops = {
+    .read = esp32p4_psram_mspi1_read,
+    .write = esp32p4_psram_mspi1_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+};
+
 static void esp32p4_psram_mem_realize(DeviceState *dev, Error **errp)
 {
     ESP32P4PsramMemState *s = ESP32P4_PSRAM_MEM(dev);
@@ -111,7 +231,16 @@ static void esp32p4_psram_mem_init(Object *obj)
                           TYPE_ESP32P4_PSRAM_MEM, ESP32P4_PSRAM_MEM_IO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
 
+    memory_region_init_io(&s->mspi1_iomem, obj, &esp32p4_psram_mspi1_ops, s,
+                          "esp32p4.psram_mspi1", ESP32P4_PSRAM_MEM_IO_SIZE);
+    sysbus_init_mmio(sbd, &s->mspi1_iomem);
+
     s->mmu_power_ctrl = P4_PSRAM_MMU_MEM_FORCE_PU;
+
+    /* An AP Memory 256 Mbit (32 MB) hex PSRAM, as on the JetKVM Mini:
+     * MR1 vendor 0x0D (AP), MR2 density 0x7 with KGD pass (0b110). */
+    s->mode_regs[1] = 0x0D;
+    s->mode_regs[2] = (0x6 << 5) | (0x1 << 3) | 0x7;
 }
 
 static void esp32p4_psram_mem_class_init(ObjectClass *klass, const void *data)

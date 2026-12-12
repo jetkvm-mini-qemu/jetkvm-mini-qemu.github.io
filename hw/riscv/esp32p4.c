@@ -753,6 +753,8 @@ static void esp32p4_machine_init(MachineState *machine)
             sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->psram_mem), 0);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_PSRAM_MSPI0_BASE,
                                             mr, 0);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_PSRAM_MSPI1_BASE,
+            sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->psram_mem), 1), 0);
         memory_region_add_subregion_overlap(sys_mem, ESP32P4_PSRAM_WINDOW_BASE,
                                             &ms->psram_mem.psram, 0);
     }
