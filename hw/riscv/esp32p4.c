@@ -50,6 +50,7 @@
 #include "hw/i2c/esp32_i2c.h"
 #include "hw/display/st7789.h"
 #include "hw/sd/esp32p4_sdmmc.h"
+#include "hw/net/esp32c5_hosted.h"
 #include "system/reset.h"
 #include "hw/char/esp32p4_uart.h"
 #include "hw/gpio/esp32p4_gpio.h"
@@ -951,7 +952,11 @@ static void esp32p4_machine_init(MachineState *machine)
         esp32p4_init_emac(ms);
     }
 
-    /* SD/MMC host (two slots); slot 0 is the TF card slot (empty) */
+    /*
+     * SD/MMC host (two slots). Slot 0 is the TF card slot (empty). On the
+     * Wi-Fi board, slot 1 has the ESP32-C5 coprocessor (ESP-Hosted over
+     * SDIO), with EN on GPIO9 and BOOT on GPIO7; it is the board's NIC.
+     */
     {
         DeviceState *sd = qdev_new(TYPE_ESP32P4_SDMMC);
         SysBusDevice *sbd = SYS_BUS_DEVICE(sd);
@@ -959,6 +964,22 @@ static void esp32p4_machine_init(MachineState *machine)
         memory_region_add_subregion_overlap(sys_mem, 0x50083000,
                                             sysbus_mmio_get_region(sbd, 0), 0);
         sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, 23));
+
+        DeviceState *c5 = ms->board_wifi ?
+            qemu_create_nic_device(TYPE_ESP32C5_HOSTED, true, NULL) : NULL;
+        if (c5) {
+            object_property_set_link(OBJECT(c5), "sdmmc", OBJECT(sd),
+                                     &error_fatal);
+            qdev_realize_and_unref(c5, NULL, &error_fatal);
+            qemu_register_resettable(OBJECT(c5));
+            qdev_connect_gpio_out_named(DEVICE(&ms->gpio), "pin-out", 9,
+                                        qdev_get_gpio_in_named(c5, "en", 0));
+            qdev_connect_gpio_out_named(DEVICE(&ms->gpio), "pin-out", 7,
+                                        qdev_get_gpio_in_named(c5, "boot", 0));
+            /* SDIO DAT1 (slot 1 D1 = GPIO21) carries the card interrupt */
+            qdev_connect_gpio_out_named(c5, "dat1", 0,
+                qdev_get_gpio_in_named(DEVICE(&ms->gpio), "pin-in", 21));
+        }
     }
 
     /* High-speed USB OTG (DWC2, device mode) with a built-in USB host */
