@@ -946,6 +946,23 @@ static void esp32p4_machine_init(MachineState *machine)
 
     esp32p4_init_openeth(ms);
 
+    /* GPSPI2/GPSPI3: transactions complete at once (no attached device) */
+    {
+        static const struct { hwaddr base; int irq_source; } gpspi[] = {
+            { 0x500D0000, P4_ETS_SPI2_INTR_SOURCE },
+            { 0x500D1000, P4_ETS_SPI2_INTR_SOURCE + 1 },
+        };
+        for (size_t i = 0; i < ARRAY_SIZE(gpspi); i++) {
+            DeviceState *dev = qdev_new("esp32p4.gpspi");
+            SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+            sysbus_realize_and_unref(sbd, &error_fatal);
+            memory_region_add_subregion_overlap(get_system_memory(),
+                gpspi[i].base, sysbus_mmio_get_region(sbd, 0), 0);
+            sysbus_connect_irq(sbd, 0,
+                               esp32p4_intmatrix_in(ms, gpspi[i].irq_source));
+        }
+    }
+
     create_unimplemented_device("esp32p4.peripherals",
                                 ESP32P4_IO_START_ADDR, 0x100000);
     create_unimplemented_device("esp32p4.lp_rom", 0x50100000, 0x4000);
