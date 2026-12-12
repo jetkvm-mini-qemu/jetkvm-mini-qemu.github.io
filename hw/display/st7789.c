@@ -155,7 +155,9 @@ static void st7789_param(St7789State *s, uint8_t v)
     if (s->nparams < (int)sizeof(s->params)) {
         s->params[s->nparams] = v;
     }
-    s->nparams++;
+    if (s->nparams <= (int)sizeof(s->params)) {
+        s->nparams++;               /* saturates: long pixel runs as params */
+    }
     const uint8_t *p = s->params;
     switch (s->cmd) {
     case 0x2a:                                  /* CASET */
