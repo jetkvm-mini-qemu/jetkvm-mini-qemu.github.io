@@ -85,7 +85,7 @@ static bool p4_level(ESP32P4GPIOState *s, int n)
 
     /* A pad given to a peripheral's bidirectional line (e.g. SDIO DAT1,
      * which the card pulls low to interrupt) reads what the board drives. */
-    if (p4_bit(s->ext_driven, n) && sel != OUT_SEL_GPIO && sel != 0) {
+    if (p4_bit(s->ext_driven, n) && sel != OUT_SEL_GPIO) {
         return p4_bit(s->ext_level, n);
     }
     if (p4_bit(s->enable, n)) {
@@ -249,6 +249,9 @@ static void esp32p4_gpio_reset_hold(Object *obj, ResetType type)
     memset(s->status, 0, sizeof(s->status));
     memset(s->pin, 0, sizeof(s->pin));
     memset(s->regs, 0, sizeof(s->regs));
+    for (int n = 0; n < ESP32P4_GPIO_PINS; n++) {
+        s->regs[R_FUNC_OUT_SEL(n) / 4] = OUT_SEL_GPIO;  /* reset value */
+    }
     /* externally driven levels and the last output values persist */
     for (int n = 0; n < ESP32P4_GPIO_PINS; n++) {
         p4_setbit(s->last_level, n, p4_level(s, n));
