@@ -82,6 +82,8 @@
 
 struct Esp32P4MachineState {
     MachineState parent;
+    /* JetKVM Mini board: false = Ethernet board, true = Wi-Fi (Mini W) */
+    bool board_wifi;
 
     unsigned num_cpus;
     EspRISCVCPU cpu[ESP32P4_CPU_COUNT];
@@ -944,7 +946,9 @@ static void esp32p4_machine_init(MachineState *machine)
         }
     }
 
-    esp32p4_init_emac(ms);
+    if (!ms->board_wifi) {
+        esp32p4_init_emac(ms);
+    }
 
     /* High-speed USB OTG (DWC2, device mode) with a built-in USB host */
     {
@@ -999,16 +1003,20 @@ static void esp32p4_machine_init(MachineState *machine)
     }
 
     /*
-     * JetKVM Mini front: ST7789 240x240 panel on GPSPI2 (D/C on GPIO20) and
-     * two push buttons, SW3 (top, GPIO23) and SW2 (bottom, GPIO47), active
-     * low behind pull-ups. -global st7789.chardev=<id> exports them.
+     * JetKVM Mini front: ST7789 240x240 panel on GPSPI2 and two push
+     * buttons, SW3 (top) and SW2 (bottom, GPIO47), active low behind
+     * pull-ups. D/C is on GPIO20 and SW3 on GPIO23 on the Ethernet board,
+     * GPIO14 and GPIO17 on the Wi-Fi board. -global st7789.chardev=<id>
+     * exports them.
      */
+    const int panel_dc = ms->board_wifi ? 14 : 20;
+    const int sw3 = ms->board_wifi ? 17 : 23;
     DeviceState *panel = qdev_new(TYPE_ST7789);
     qdev_prop_set_uint32(panel, "buttons", 2);
     qdev_realize_and_unref(panel, NULL, &error_fatal);
     qemu_register_resettable(OBJECT(panel));
     qdev_connect_gpio_out_named(panel, "button", 0,
-        qdev_get_gpio_in_named(DEVICE(&ms->gpio), "pin-in", 23));
+        qdev_get_gpio_in_named(DEVICE(&ms->gpio), "pin-in", sw3));
     qdev_connect_gpio_out_named(panel, "button", 1,
         qdev_get_gpio_in_named(DEVICE(&ms->gpio), "pin-in", 47));
 
@@ -1034,7 +1042,7 @@ static void esp32p4_machine_init(MachineState *machine)
             sysbus_connect_irq(sbd, 0,
                                esp32p4_intmatrix_in(ms, gpspi[i].irq_source));
             if (i == 0) {
-                qdev_connect_gpio_out_named(DEVICE(&ms->gpio), "pin-out", 20,
+                qdev_connect_gpio_out_named(DEVICE(&ms->gpio), "pin-out", panel_dc,
                     qdev_get_gpio_in_named(dev, "dc", 0));
             }
         }
@@ -1047,9 +1055,31 @@ static void esp32p4_machine_init(MachineState *machine)
     create_unimplemented_device("esp32p4.cpu_peri", 0x3FF00000, 0x20000);
 }
 
+static char *esp32p4_get_board(Object *obj, Error **errp)
+{
+    return g_strdup(ESP32P4_MACHINE(obj)->board_wifi ? "wifi" : "ethernet");
+}
+
+static void esp32p4_set_board(Object *obj, const char *value, Error **errp)
+{
+    if (!strcmp(value, "ethernet")) {
+        ESP32P4_MACHINE(obj)->board_wifi = false;
+    } else if (!strcmp(value, "wifi")) {
+        ESP32P4_MACHINE(obj)->board_wifi = true;
+    } else {
+        error_setg(errp, "board must be 'ethernet' or 'wifi'");
+    }
+}
+
 static void esp32p4_machine_class_init(ObjectClass *oc, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
+
+    object_class_property_add_str(oc, "board", esp32p4_get_board,
+                                  esp32p4_set_board);
+    object_class_property_set_description(oc, "board",
+        "JetKVM Mini board: 'ethernet' (default) or 'wifi' (Mini W, Wi-Fi "
+        "coprocessor instead of the Ethernet PHY, other display/button pins)");
     mc->desc = "Espressif ESP32-P4 machine";
     mc->default_cpu_type = TYPE_ESP_RISCV_CPU;
     mc->init = esp32p4_machine_init;
