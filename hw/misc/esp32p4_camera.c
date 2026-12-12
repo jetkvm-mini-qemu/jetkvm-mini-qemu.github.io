@@ -26,6 +26,7 @@
 #include "system/dma.h"
 #include "qom/object.h"
 #include "ui/vgafont.h"
+#include "hw/usb/esp32p4_usb_otg.h"
 
 #define TYPE_ESP32P4_CAMERA "esp32p4.camera"
 OBJECT_DECLARE_SIMPLE_TYPE(Esp32P4CameraState, ESP32P4_CAMERA)
@@ -86,7 +87,9 @@ struct Esp32P4CameraState {
     uint32_t file_w, file_h;
     uint32_t width, height;     /* current frame size */
     uint32_t frame_ms;
-    uint8_t *rgb;               /* width * height * 3 */
+    uint8_t *rgb;               /* width * height * 3: composed frame */
+    uint8_t *base;              /* static background of rgb */
+    uint32_t last_generation;   /* USB input state drawn */
     uint8_t *packed;            /* O_UYY_E_VYY */
     size_t packed_len;
     int64_t last_second;
@@ -156,46 +159,133 @@ static void fill_rect(Esp32P4CameraState *s, int x0, int y0, int w, int h,
     }
 }
 
-/* Test card. Edges are on 16-pixel boundaries so that flat areas encode
- * as cheap predicted macroblocks in the H.264 model. */
-static void cam_draw_card(Esp32P4CameraState *s, bool full)
+/*
+ * Picture layout (test card): colour bars, title, then the lower part is a
+ * text box showing what the USB host received from the device's keyboard,
+ * and a status line. A red square follows the pointer. With an image file,
+ * the box, status line and pointer are drawn over the image.
+ * Edges are on 16-pixel boundaries so that flat areas encode as cheap
+ * predicted macroblocks in the H.264 model.
+ */
+#define BG_R 24
+#define BG_G 32
+#define BG_B 48
+
+static int card_bar_h(Esp32P4CameraState *s)   { return (s->height / 6) & ~15; }
+static int box_top(Esp32P4CameraState *s)      { return (s->height * 2 / 5) & ~15; }
+static int status_top(Esp32P4CameraState *s)   { return (s->height - 48) & ~15; }
+
+/* Static background: test card, or the scaled image */
+static void cam_draw_base(Esp32P4CameraState *s)
 {
     int W = s->width, H = s->height;
+
+    if (s->file_rgb) {
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                uint32_t fx = x * s->file_w / W, fy = y * s->file_h / H;
+                memcpy(s->rgb + (y * W + x) * 3,
+                       s->file_rgb + (fy * s->file_w + fx) * 3, 3);
+            }
+        }
+        return;
+    }
     static const uint8_t bars[8][3] = {
         {192, 192, 192}, {192, 192, 0}, {0, 192, 192}, {0, 192, 0},
         {192, 0, 192}, {192, 0, 0}, {0, 0, 192}, {16, 16, 16},
     };
-    int bar_h = (H / 3) & ~15;
-    int clock_y = (H - 64) & ~15;
+    int bar_h = card_bar_h(s);
     char line[96];
 
-    if (full) {
-        fill_rect(s, 0, 0, W, H, 24, 32, 48);
-        for (int i = 0; i < 8; i++) {
-            int x0 = (W * i / 8) & ~15, x1 = (W * (i + 1) / 8) & ~15;
-            if (i == 7) {
-                x1 = W;
-            }
-            fill_rect(s, x0, 0, x1 - x0, bar_h, bars[i][0], bars[i][1],
-                      bars[i][2]);
+    fill_rect(s, 0, 0, W, H, BG_R, BG_G, BG_B);
+    for (int i = 0; i < 8; i++) {
+        int x0 = (W * i / 8) & ~15, x1 = (W * (i + 1) / 8) & ~15;
+        if (i == 7) {
+            x1 = W;
         }
-        const char *title = "JetKVM Mini on QEMU";
-        int scale = MAX(1, MIN(4, W / (int)(strlen(title) * 8 + 4)));
-        put_text(s, (W - (int)strlen(title) * 8 * scale) / 2,
-                 bar_h + 32, scale, title, 240, 240, 240);
-        snprintf(line, sizeof(line), "emulated HDMI input %ux%u",
-                 s->width, s->height);
-        put_text(s, (W - (int)strlen(line) * 16) / 2,
-                 bar_h + 32 + 16 * scale + 32, 2, line, 160, 200, 255);
+        fill_rect(s, x0, 0, x1 - x0, bar_h, bars[i][0], bars[i][1], bars[i][2]);
     }
-    /* clock line: changes every second (exercises P-frame updates) */
+    const char *title = "JetKVM Mini on QEMU";
+    int scale = MAX(1, MIN(3, W / (int)(strlen(title) * 8 + 4)));
+    int ty = bar_h + 16;
+    put_text(s, (W - (int)strlen(title) * 8 * scale) / 2, ty, scale, title,
+             240, 240, 240);
+    snprintf(line, sizeof(line), "emulated HDMI input %ux%u", s->width,
+             s->height);
+    put_text(s, (W - (int)strlen(line) * 8) / 2, ty + 16 * scale + 8, 1,
+             line, 160, 200, 255);
+}
+
+/* Dynamic parts: text box, status line, pointer */
+static void cam_draw_overlay(Esp32P4CameraState *s)
+{
+    const Esp32P4UsbInput *in = esp32p4_usb_host_get_input();
+    int W = s->width;
+    int bx = 32, by = box_top(s), bw = W - 64, bh = status_top(s) - 16 - by;
+    char line[128];
+
+    /* text box: border, background, then the last lines that fit */
+    fill_rect(s, bx, by, bw, bh, 160, 200, 255);
+    fill_rect(s, bx + 2, by + 2, bw - 4, bh - 4, 12, 16, 24);
+    put_text(s, bx + 12, by + 8, 1, "USB keyboard input:", 160, 200, 255);
+    if (in) {
+        int cols = MAX(1, (bw - 24) / 16), rows = MAX(1, (bh - 40) / 32);
+        int nl = 1, col = 0;
+        /* count wrapped lines to know which ones to show */
+        for (uint32_t i = 0; i < in->text_len; i++) {
+            if (in->text[i] == '\n' || ++col > cols) {
+                nl++;
+                col = in->text[i] == '\n' ? 0 : 1;
+            }
+        }
+        int first = MAX(0, nl - rows), cur = 0;
+        int x = 0, y = 0;
+        col = 0;
+        char ch[2] = { 0, 0 };
+        for (uint32_t i = 0; i <= in->text_len; i++) {
+            bool end = i == in->text_len;
+            char c = end ? 0 : in->text[i];
+            if (c == '\n' || (!end && col >= cols)) {
+                cur++;
+                col = 0;
+                if (c == '\n') {
+                    continue;
+                }
+            }
+            x = bx + 12 + col * 16;
+            y = by + 32 + (cur - first) * 32;
+            if (end) {
+                break;
+            }
+            if (cur >= first) {
+                ch[0] = c;
+                put_text(s, x, y, 2, ch, 255, 255, 255);
+            }
+            col++;
+        }
+        if (cur >= first) {
+            fill_rect(s, x + 2, y + 28, 12, 3, 255, 220, 120);  /* caret */
+        }
+    }
+
+    /* status line */
     time_t now = time(NULL);
     struct tm tm;
     localtime_r(&now, &tm);
-    fill_rect(s, 0, clock_y, W, 48, 24, 32, 48);
-    snprintf(line, sizeof(line), "%02d:%02d:%02d   frame %" PRIu64,
-             tm.tm_hour, tm.tm_min, tm.tm_sec, s->frames);
-    put_text(s, 32, clock_y + 8, 2, line, 255, 220, 120);
+    fill_rect(s, 0, status_top(s), W, 48, BG_R, BG_G, BG_B);
+    snprintf(line, sizeof(line), "%02d:%02d:%02d  frame %" PRIu64 "  USB: %s",
+             tm.tm_hour, tm.tm_min, tm.tm_sec, s->frames,
+             !in ? "not modelled" : in->connected ? "keyboard + mouse connected"
+                                                 : "waiting for the device");
+    put_text(s, 32, status_top(s) + 16, 1, line, 255, 220, 120);
+
+    /* pointer: a red square centred on the absolute position */
+    if (in && in->connected) {
+        int px = (int64_t)in->x * (s->width - 1) / 32767;
+        int py = (int64_t)in->y * (s->height - 1) / 32767;
+        uint8_t g = in->buttons ? 160 : 0;   /* turns orange while pressed */
+        fill_rect(s, px - 8, py - 8, 16, 16, 255, g, 0);
+    }
 }
 
 /* RGB -> BT.601 limited-range YCbCr, packed O_UYY_E_VYY */
@@ -225,36 +315,35 @@ static void cam_pack(Esp32P4CameraState *s)
 
 static void cam_prepare(Esp32P4CameraState *s, uint32_t w, uint32_t h)
 {
+    const Esp32P4UsbInput *in = esp32p4_usb_host_get_input();
+    bool redraw = false;
+
     if (w != s->width || h != s->height || !s->rgb) {
         g_free(s->rgb);
+        g_free(s->base);
         g_free(s->packed);
         s->width = w;
         s->height = h;
         s->rgb = g_malloc0((size_t)w * h * 3);
         s->packed_len = (size_t)w * h * 3 / 2;
         s->packed = g_malloc(s->packed_len);
-        s->last_second = -1;
-        if (s->file_rgb) {
-            /* nearest-neighbour scale of the file to the frame size */
-            for (uint32_t y = 0; y < h; y++) {
-                for (uint32_t x = 0; x < w; x++) {
-                    uint32_t fx = x * s->file_w / w, fy = y * s->file_h / h;
-                    memcpy(s->rgb + (y * w + x) * 3,
-                           s->file_rgb + (fy * s->file_w + fx) * 3, 3);
-                }
-            }
-            cam_pack(s);
-        } else {
-            cam_draw_card(s, true);
-        }
+        cam_draw_base(s);
+        s->base = g_memdup2(s->rgb, (size_t)w * h * 3);
+        redraw = true;
     }
-    if (!s->file_rgb) {
-        int64_t sec = time(NULL);
-        if (sec != s->last_second) {
-            s->last_second = sec;
-            cam_draw_card(s, false);
-            cam_pack(s);
-        }
+    int64_t sec = time(NULL);
+    if (sec != s->last_second) {
+        s->last_second = sec;
+        redraw = true;
+    }
+    if (in && in->generation != s->last_generation) {
+        s->last_generation = in->generation;
+        redraw = true;
+    }
+    if (redraw) {
+        memcpy(s->rgb, s->base, (size_t)w * h * 3);
+        cam_draw_overlay(s);
+        cam_pack(s);
     }
 }
 
