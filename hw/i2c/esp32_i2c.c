@@ -4,8 +4,31 @@
 #include "qemu/error-report.h"
 #include "hw/i2c/esp32_i2c.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-properties.h"
 
 static void esp32_i2c_do_transaction(Esp32I2CState * s);
+
+static unsigned esp32_i2c_cmd_count(const Esp32I2CState *s)
+{
+    return s->p4 ? 8 : ESP32_I2C_CMD_COUNT;
+}
+
+/* Map the hardware opcode to the ESP32 numbering used below */
+static int esp32_i2c_opcode(const Esp32I2CState *s, uint32_t cmd)
+{
+    int op = FIELD_EX32(cmd, I2C_CMD, OPCODE);
+    if (!s->p4) {
+        return op;
+    }
+    switch (op) {
+    case 6: return I2C_OPCODE_RSTART;
+    case 1: return I2C_OPCODE_WRITE;
+    case 3: return I2C_OPCODE_READ;
+    case 2: return I2C_OPCODE_STOP;
+    case 4: return I2C_OPCODE_END;
+    default: return -1;
+    }
+}
 static void esp32_i2c_update_irq(Esp32I2CState * s);
 
 static void esp32_i2c_reset_hold(Object *obj, ResetType type)
@@ -71,7 +94,10 @@ static uint64_t esp32_i2c_read(void * opaque, hwaddr addr, unsigned int size)
         return s->int_ena_reg;
     case A_I2C_INT_ST:
         return s->int_raw_reg & s->int_ena_reg;
-    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4):
+    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4 - 4):
+        if ((addr - A_I2C_CMD) / 4 >= esp32_i2c_cmd_count(s)) {
+            return 0;
+        }
         return s->cmd_reg[(addr - A_I2C_CMD) / 4];
     case A_I2C_TIMEOUT:
         return s->timeout_reg;
@@ -137,8 +163,10 @@ static void esp32_i2c_write(void * opaque, hwaddr addr, uint64_t value, unsigned
         s->int_ena_reg = value;
         esp32_i2c_update_irq(s);
         break;
-    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4):
-        s->cmd_reg[(addr - A_I2C_CMD) / 4] = value;
+    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4 - 4):
+        if ((addr - A_I2C_CMD) / 4 < esp32_i2c_cmd_count(s)) {
+            s->cmd_reg[(addr - A_I2C_CMD) / 4] = value;
+        }
         break;
     case A_I2C_TIMEOUT:
         s->timeout_reg = value;
@@ -175,9 +203,9 @@ static void esp32_i2c_write(void * opaque, hwaddr addr, uint64_t value, unsigned
 static void esp32_i2c_do_transaction(Esp32I2CState * s)
 {
     bool stop_or_end = false;
-    for (int i_cmd = 0; i_cmd < ESP32_I2C_CMD_COUNT && !stop_or_end; ++i_cmd) {
+    for (int i_cmd = 0; i_cmd < esp32_i2c_cmd_count(s) && !stop_or_end; ++i_cmd) {
         uint32_t cmd = s->cmd_reg[i_cmd];
-        char opcode = FIELD_EX32(cmd, I2C_CMD, OPCODE);
+        int opcode = esp32_i2c_opcode(s, cmd);
         switch (opcode) {
             case I2C_OPCODE_RSTART:
                 i2c_end_transfer(s->bus);
@@ -261,10 +289,16 @@ static void esp32_i2c_init(Object * obj)
     fifo8_create(&s->rx_fifo, ESP32_I2C_FIFO_LENGTH);
 }
 
+static const Property esp32_i2c_properties[] = {
+    DEFINE_PROP_BOOL("p4", Esp32I2CState, p4, false),
+};
+
 static void esp32_i2c_class_init(ObjectClass *klass, const void *data)
 {
     ResettableClass *rc = RESETTABLE_CLASS(klass);
+    DeviceClass *dc = DEVICE_CLASS(klass);
     rc->phases.hold = esp32_i2c_reset_hold;
+    device_class_set_props(dc, esp32_i2c_properties);
 }
 
 static const TypeInfo esp32_i2c_type_info = {

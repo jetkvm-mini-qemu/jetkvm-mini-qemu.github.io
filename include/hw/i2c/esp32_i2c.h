@@ -24,6 +24,9 @@ typedef struct Esp32I2CState {
     Fifo8 rx_fifo;
     Fifo8 tx_fifo;
     bool trans_ongoing;
+    /* ESP32-P4 (and C3/S3-style) controller: 8 command registers and the
+     * RSTART=6, WRITE=1, READ=3, STOP=2, END=4 opcode encoding. */
+    bool p4;
 
     uint32_t ctr_reg;
     uint32_t timeout_reg;

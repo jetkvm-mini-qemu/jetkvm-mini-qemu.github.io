@@ -208,3 +208,4 @@ config RISCV_ESP32P4
     depends on RISCV32
     select OPENCORES_ETH
     select UNIMP
+    select I2C
