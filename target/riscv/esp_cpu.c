@@ -505,6 +505,11 @@ static bool esp_cpu_insn_is_fpu(uint32_t insn)
     case 0x4f: /* NMADD */
     case 0x53: /* OP-FP */
         return true;
+    case 0x73: { /* SYSTEM: Zicsr access to fflags, frm or fcsr */
+        const uint32_t funct3 = (insn >> 12) & 7;
+        const uint32_t csr = insn >> 20;
+        return funct3 != 0 && funct3 != 4 && csr >= 0x001 && csr <= 0x003;
+    }
     default:
         return false;
     }
