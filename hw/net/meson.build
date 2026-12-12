@@ -75,3 +75,5 @@ system_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2838_genet.c'))
 subdir('can')
 
 system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files('esp32p4_emac.c'))
+
+system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files('esp32c5_hosted.c'))
