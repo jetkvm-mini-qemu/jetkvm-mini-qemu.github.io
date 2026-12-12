@@ -48,6 +48,8 @@
 #include "hw/nvram/esp32p4_efuse.h"
 #include "hw/misc/unimp.h"
 #include "hw/i2c/esp32_i2c.h"
+#include "hw/display/st7789.h"
+#include "system/reset.h"
 #include "hw/char/esp32p4_uart.h"
 #include "hw/gpio/esp32p4_gpio.h"
 #include "hw/riscv/esp32p4_intmatrix.h"
@@ -996,7 +998,21 @@ static void esp32p4_machine_init(MachineState *machine)
         sysbus_connect_irq(sbd, 1, esp32p4_intmatrix_in(ms, 100));
     }
 
-    /* GPSPI2/GPSPI3: transactions complete at once (no attached device) */
+    /*
+     * JetKVM Mini front: ST7789 240x240 panel on GPSPI2 (D/C on GPIO20) and
+     * two push buttons, SW3 (top, GPIO23) and SW2 (bottom, GPIO47), active
+     * low behind pull-ups. -global st7789.chardev=<id> exports them.
+     */
+    DeviceState *panel = qdev_new(TYPE_ST7789);
+    qdev_prop_set_uint32(panel, "buttons", 2);
+    qdev_realize_and_unref(panel, NULL, &error_fatal);
+    qemu_register_resettable(OBJECT(panel));
+    qdev_connect_gpio_out_named(panel, "button", 0,
+        qdev_get_gpio_in_named(DEVICE(&ms->gpio), "pin-in", 23));
+    qdev_connect_gpio_out_named(panel, "button", 1,
+        qdev_get_gpio_in_named(DEVICE(&ms->gpio), "pin-in", 47));
+
+    /* GPSPI2/GPSPI3: transactions complete at once; GPSPI2 drives the panel */
     {
         static const struct { hwaddr base; int irq_source; } gpspi[] = {
             { 0x500D0000, P4_ETS_SPI2_INTR_SOURCE },
@@ -1005,11 +1021,22 @@ static void esp32p4_machine_init(MachineState *machine)
         for (size_t i = 0; i < ARRAY_SIZE(gpspi); i++) {
             DeviceState *dev = qdev_new("esp32p4.gpspi");
             SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+            object_property_set_link(OBJECT(dev), "gdma", OBJECT(&ms->axi_gdma),
+                                     &error_fatal);
+            qdev_prop_set_uint32(dev, "dma-periph", i == 0 ? GDMA_SPI2 : GDMA_SPI3);
+            if (i == 0) {
+                object_property_set_link(OBJECT(dev), "panel", OBJECT(panel),
+                                         &error_fatal);
+            }
             sysbus_realize_and_unref(sbd, &error_fatal);
             memory_region_add_subregion_overlap(get_system_memory(),
                 gpspi[i].base, sysbus_mmio_get_region(sbd, 0), 0);
             sysbus_connect_irq(sbd, 0,
                                esp32p4_intmatrix_in(ms, gpspi[i].irq_source));
+            if (i == 0) {
+                qdev_connect_gpio_out_named(DEVICE(&ms->gpio), "pin-out", 20,
+                    qdev_get_gpio_in_named(dev, "dc", 0));
+            }
         }
     }
 
