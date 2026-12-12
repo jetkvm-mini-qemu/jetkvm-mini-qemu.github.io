@@ -424,7 +424,7 @@ static void hid_parse(HidIface *h, const uint8_t *d, int len)
     uint16_t page = 0, rsize = 0, rcount = 0;
     int32_t lmin = 0, lmax = 0;
     uint8_t rid = 0;
-    uint16_t usages[16];
+    uint16_t usages[16] = { 0 };
     int nusage = 0;
     uint16_t umin = 0, umax = 0;
     uint16_t offset[256] = { 0 };
@@ -495,6 +495,9 @@ static int32_t hid_extract(const uint8_t *rep, int len, int bit, int size,
                            bool sign)
 {
     uint32_t v = 0;
+    if (size <= 0 || size > 32) {
+        return 0;                       /* not a value this decoder handles */
+    }
     for (int k = 0; k < size; k++) {
         int b = bit + k;
         if (b / 8 < len && (rep[b / 8] >> (b % 8)) & 1) {
@@ -564,7 +567,9 @@ static void hid_report(Esp32P4UsbOtgState *s, HidIface *h, const uint8_t *rep,
             continue;
         }
         bool sign = f->logical_min < 0;
-        for (int k = 0; k < f->count; k++) {
+        /* stop at the end of the report: the descriptor may claim more */
+        for (int k = 0; k < f->count &&
+                        f->bit_offset + k * f->size < blen * 8; k++) {
             int32_t v = hid_extract(body, blen, f->bit_offset + k * f->size,
                                     f->size, sign);
             uint16_t usage = f->variable ? f->usage[MIN(k, 15)] : v;
@@ -654,8 +659,14 @@ static void parse_config(Esp32P4UsbOtgState *s)
     s->nhid = 0;
     for (int i = 0; i + 1 < s->config_len && c[i] >= 2; i += c[i]) {
         const uint8_t *d = c + i;
+        if (i + d[0] > s->config_len) {
+            break;                                      /* truncated */
+        }
         switch (d[1]) {
         case 4:                                         /* interface */
+            if (d[0] < 9) {
+                break;
+            }
             cur_iface = d[2];
             cur_class = d[5];
             cur_proto = d[7];
@@ -675,7 +686,7 @@ static void parse_config(Esp32P4UsbOtgState *s)
             }
             break;
         case 5:                                         /* endpoint */
-            if (cur_hid && (d[2] & 0x80) && (d[3] & 3) == 3 && !cur_hid->ep) {
+            if (cur_hid && d[0] >= 7 && (d[2] & 0x80) && (d[3] & 3) == 3 && !cur_hid->ep) {
                 cur_hid->ep = d[2] & 0x0f;
             }
             break;
