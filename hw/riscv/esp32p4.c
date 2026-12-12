@@ -972,6 +972,23 @@ static void esp32p4_machine_init(MachineState *machine)
         sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, 126));
     }
 
+    /* Camera path: DW-GDMA, ISP, MIPI-CSI host and bridge, fed by a fixed
+     * image (-global esp32p4.camera.image=file.ppm) */
+    {
+        DeviceState *dev = qdev_new("esp32p4.camera");
+        SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+        sysbus_realize_and_unref(sbd, &error_fatal);
+        static const hwaddr base[] = {
+            0x50081000, 0x500A1000, 0x5009F000, 0x5009F800
+        };
+        for (int i = 0; i < 4; i++) {
+            memory_region_add_subregion_overlap(sys_mem, base[i],
+                                                sysbus_mmio_get_region(sbd, i), 0);
+        }
+        sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, 24));
+        sysbus_connect_irq(sbd, 1, esp32p4_intmatrix_in(ms, 100));
+    }
+
     /* GPSPI2/GPSPI3: transactions complete at once (no attached device) */
     {
         static const struct { hwaddr base; int irq_source; } gpspi[] = {
