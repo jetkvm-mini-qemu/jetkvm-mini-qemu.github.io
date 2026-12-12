@@ -41,6 +41,7 @@
 #define   INT_CD            (1u << 2)
 #define   INT_DTO           (1u << 3)
 #define   INT_RTO           (1u << 8)
+#define   INT_DRTO          (1u << 9)
 #define   INT_SDIO(n)       (1u << (16 + (n)))
 #define R_STATUS    0x48
 #define R_CDETECT   0x50
@@ -52,7 +53,9 @@
 #define R_IDSTS     0x8c
 #define   IDSTS_TI          (1u << 0)
 #define   IDSTS_RI          (1u << 1)
+#define   IDSTS_DU          (1u << 4)
 #define   IDSTS_NIS         (1u << 8)
+#define   IDSTS_AIS         (1u << 9)
 #define R_IDINTEN   0x90
 #define R_DSCADDR   0x94
 
@@ -114,13 +117,18 @@ static void sdmmc_dma(Esp32P4SdmmcState *s, Esp32P4SdmmcCard *card, bool write)
         }
         uint32_t n = MIN(d[1] & 0x1fff, left);
         g_autofree uint8_t *buf = g_malloc0(n ? n : 1);
+        /* the card fills or takes it; a card without data phase reads 0 */
         if (n) {
             if (write) {
                 dma_memory_read(&address_space_memory, d[2], buf, n,
                                 MEMTXATTRS_UNSPECIFIED);
-                card->write(card->opaque, buf, n);
+                if (card->write) {
+                    card->write(card->opaque, buf, n);
+                }
             } else {
-                card->read(card->opaque, buf, n);
+                if (card->read) {
+                    card->read(card->opaque, buf, n);
+                }
                 dma_memory_write(&address_space_memory, d[2], buf, n,
                                  MEMTXATTRS_UNSPECIFIED);
             }
@@ -138,6 +146,8 @@ static void sdmmc_dma(Esp32P4SdmmcState *s, Esp32P4SdmmcCard *card, bool write)
     if (left) {
         qemu_log_mask(LOG_GUEST_ERROR, "esp32p4.sdmmc: %u of %u bytes not "
                       "transferred (descriptors)\n", left, REG(s, R_BYTCNT));
+        REG(s, R_IDSTS) |= IDSTS_DU | IDSTS_AIS;
+        return;
     }
     REG(s, R_IDSTS) |= (write ? IDSTS_TI : IDSTS_RI) | IDSTS_NIS;
 }
@@ -166,6 +176,10 @@ static void sdmmc_command(Esp32P4SdmmcState *s, uint32_t cmd)
     }
     REG(s, R_RINTSTS) |= INT_CD;
     if (cmd & CMD_DATA) {
+        if (!card || !card->command) {
+            REG(s, R_RINTSTS) |= INT_DRTO;
+            return;
+        }
         sdmmc_dma(s, card, cmd & CMD_WRITE);
         REG(s, R_RINTSTS) |= INT_DTO;
     }
