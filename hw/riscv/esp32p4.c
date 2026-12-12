@@ -320,24 +320,18 @@ static void esp32p4_init_spi_flash(Esp32P4MachineState *ms, BlockBackend *blk)
                                                        SSI_GPIO_CS, 0));
 }
 
-/* OpenCores Ethernet MAC at the EMAC address, for IDF's QEMU Ethernet driver */
-static void esp32p4_init_openeth(Esp32P4MachineState *ms)
+/* Ethernet MAC (DesignWare GMAC + IP101 PHY), as used by IDF's EMAC driver */
+static void esp32p4_init_emac(Esp32P4MachineState *ms)
 {
-    MemoryRegion *sys_mem = get_system_memory();
-
-    DeviceState *open_eth_dev = qemu_create_nic_device("open_eth", true, NULL);
-    if (!open_eth_dev) {
+    DeviceState *dev = qemu_create_nic_device("esp32p4.emac", true, NULL);
+    if (!dev) {
         return;
     }
 
-    SysBusDevice *sbd = SYS_BUS_DEVICE(open_eth_dev);
-    sysbus_realize(sbd, &error_fatal);
-
-    MemoryRegion *mr = sysbus_mmio_get_region(sbd, 0);
-    memory_region_add_subregion_overlap(sys_mem, DR_REG_EMAC_BASE, mr, 0);
-    mr = sysbus_mmio_get_region(sbd, 1);
-    memory_region_add_subregion_overlap(sys_mem, DR_REG_EMAC_BASE + 0x400, mr, 0);
-
+    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+    sysbus_realize_and_unref(sbd, &error_fatal);
+    memory_region_add_subregion_overlap(get_system_memory(), DR_REG_EMAC_BASE,
+                                        sysbus_mmio_get_region(sbd, 0), 0);
     sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, P4_ETS_ETH_MAC_INTR_SOURCE));
 }
 
@@ -945,7 +939,7 @@ static void esp32p4_machine_init(MachineState *machine)
         }
     }
 
-    esp32p4_init_openeth(ms);
+    esp32p4_init_emac(ms);
 
     /* I2C0 with the HDMI bridge (TC358743 at 0x0f) of the JetKVM Mini */
     {
