@@ -47,6 +47,7 @@
 #include "hw/misc/esp_ecdsa.h"
 #include "hw/nvram/esp32p4_efuse.h"
 #include "hw/misc/unimp.h"
+#include "hw/i2c/esp32_i2c.h"
 #include "hw/char/esp32p4_uart.h"
 #include "hw/gpio/esp32p4_gpio.h"
 #include "hw/riscv/esp32p4_intmatrix.h"
@@ -945,6 +946,19 @@ static void esp32p4_machine_init(MachineState *machine)
     }
 
     esp32p4_init_openeth(ms);
+
+    /* I2C0 with the HDMI bridge (TC358743 at 0x0f) of the JetKVM Mini */
+    {
+        DeviceState *dev = qdev_new(TYPE_ESP32_I2C);
+        qdev_prop_set_bit(dev, "p4", true);
+        SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+        sysbus_realize_and_unref(sbd, &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, 0x500C4000,
+                                            sysbus_mmio_get_region(sbd, 0), 0);
+        sysbus_connect_irq(sbd, 0, esp32p4_intmatrix_in(ms, 44));
+        I2CBus *bus = (I2CBus *)qdev_get_child_bus(dev, "i2c");
+        i2c_slave_create_simple(bus, "tc358743", 0x0f);
+    }
 
     /* GPSPI2/GPSPI3: transactions complete at once (no attached device) */
     {
