@@ -159,10 +159,16 @@ static const MemoryRegionOps axi_gdma_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
-/* SOC_GDMA_TRIG_PERIPH_AES0 and SHA0 on this chip. Only AES and SHA use the lookup here. */
+/* SOC_GDMA_TRIG_PERIPH_* of the peripherals on the AXI-GDMA of this chip */
 static uint32_t axi_gdma_periph_sel(GdmaPeripheral per)
 {
-    return per == GDMA_AES ? 4 : per == GDMA_SHA ? 5 : per;
+    switch (per) {
+    case GDMA_SPI2: return 1;
+    case GDMA_SPI3: return 2;
+    case GDMA_AES:  return 4;
+    case GDMA_SHA:  return 5;
+    default:        return per;
+    }
 }
 
 static void axi_gdma_init(Object *obj)
