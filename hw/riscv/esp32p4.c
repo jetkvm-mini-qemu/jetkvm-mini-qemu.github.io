@@ -541,6 +541,15 @@ static void esp32p4_machine_init(MachineState *machine)
     memory_region_add_subregion(sys_mem, memmap[ESP32P4_MEMREGION_IRAM].base,
                                 iram);
 
+    /* Non-cacheable alias of L2MEM (base + 0x40000000), used for DMA
+     * descriptors (e.g. GDMA link lists of the SPI master driver). */
+    MemoryRegion *iram_nc = g_new(MemoryRegion, 1);
+    memory_region_init_alias(iram_nc, NULL, "esp32p4.iram.noncacheable", iram,
+                             0, memmap[ESP32P4_MEMREGION_IRAM].size);
+    memory_region_add_subregion(sys_mem,
+                                memmap[ESP32P4_MEMREGION_IRAM].base + 0x40000000,
+                                iram_nc);
+
     MemoryRegion *lpram = g_new(MemoryRegion, 1);
     memory_region_init_ram(lpram, NULL, "esp32p4.lpram",
                            memmap[ESP32P4_MEMREGION_LPRAM].size, &error_fatal);
@@ -757,6 +766,14 @@ static void esp32p4_machine_init(MachineState *machine)
             sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->psram_mem), 1), 0);
         memory_region_add_subregion_overlap(sys_mem, ESP32P4_PSRAM_WINDOW_BASE,
                                             &ms->psram_mem.psram, 0);
+        /* Non-cacheable PSRAM alias (0x88000000), as for L2MEM above */
+        MemoryRegion *psram_nc = g_new(MemoryRegion, 1);
+        memory_region_init_alias(psram_nc, NULL, "esp32p4.psram.noncacheable",
+                                 &ms->psram_mem.psram, 0,
+                                 memory_region_size(&ms->psram_mem.psram));
+        memory_region_add_subregion_overlap(sys_mem,
+                                            (hwaddr)ESP32P4_PSRAM_WINDOW_BASE + 0x40000000,
+                                            psram_nc, 0);
     }
 
     /* HP_SYS_CLKRST (PCR replacement) — also gates HP core1 */
