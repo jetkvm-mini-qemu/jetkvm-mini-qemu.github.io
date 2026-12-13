@@ -32,6 +32,14 @@ system_ss.add(when: 'CONFIG_STM32F2XX_TIMER', if_true: files('stm32f2xx_timer.c'
 system_ss.add(when: 'CONFIG_XILINX', if_true: files('xilinx_timer.c'))
 specific_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_timer.c'))
 system_ss.add(when: 'CONFIG_SIFIVE_PWM', if_true: files('sifive_pwm.c'))
+system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files(
+    'esp_timg.c',
+    'esp32c3_timg.c',
+    'esp32p4_timg.c',
+    'esp_systimer.c',
+    'esp32c3_systimer.c',
+    'esp32p4_systimer.c',
+))
 
 system_ss.add(when: 'CONFIG_AVR_TIMER16', if_true: files('avr_timer16.c'))
 
