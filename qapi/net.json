@@ -612,6 +612,20 @@
     '*netdev':    'str' } }
 
 ##
+# @NetdevWasmOptions:
+#     Exchange the frames with the JavaScript of the page, in a build
+#     for the web (Emscripten).
+#
+# @port: name of the port the page uses (default: the netdev id)
+#
+# Since: 11.2
+##
+{ 'struct': 'NetdevWasmOptions',
+  'data': {
+    '*port': 'str' },
+  'if': 'CONFIG_EMSCRIPTEN' }
+
+##
 # @NetdevNetmapOptions:
 #     Connect a client to a netmap-enabled NIC or to a VALE switch
 #     port
@@ -936,6 +950,8 @@
 #
 # @passt: since 10.1
 #
+# @wasm: since 11.2
+#
 # Since: 2.7
 ##
 { 'enum': 'NetClientDriver',
@@ -950,7 +966,8 @@
             { 'name': 'af-xdp', 'if': 'CONFIG_AF_XDP' },
             { 'name': 'vmnet-host', 'if': 'CONFIG_VMNET' },
             { 'name': 'vmnet-shared', 'if': 'CONFIG_VMNET' },
-            { 'name': 'vmnet-bridged', 'if': 'CONFIG_VMNET' }] }
+            { 'name': 'vmnet-bridged', 'if': 'CONFIG_VMNET' },
+            { 'name': 'wasm', 'if': 'CONFIG_EMSCRIPTEN' }] }
 
 ##
 # @Netdev:
@@ -991,7 +1008,9 @@
     'vmnet-shared': { 'type': 'NetdevVmnetSharedOptions',
                       'if': 'CONFIG_VMNET' },
     'vmnet-bridged': { 'type': 'NetdevVmnetBridgedOptions',
-                       'if': 'CONFIG_VMNET' } } }
+                       'if': 'CONFIG_VMNET' },
+    'wasm': { 'type': 'NetdevWasmOptions',
+              'if': 'CONFIG_EMSCRIPTEN' } } }
 
 ##
 # @RxState:

@@ -47,6 +47,11 @@ int net_init_socket(const Netdev *netdev, const char *name,
 int net_init_stream(const Netdev *netdev, const char *name,
                     NetClientState *peer, Error **errp);
 
+#ifdef CONFIG_EMSCRIPTEN
+int net_init_wasm(const Netdev *netdev, const char *name,
+                  NetClientState *peer, Error **errp);
+#endif
+
 int net_init_dgram(const Netdev *netdev, const char *name,
                    NetClientState *peer, Error **errp);
 

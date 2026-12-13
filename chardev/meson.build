@@ -27,6 +27,10 @@ else
     ), util)
 endif
 
+if host_os == 'emscripten'
+  chardev_ss.add(files('char-wasm.c'))
+endif
+
 chardev_ss = chardev_ss.apply({})
 
 system_ss.add(files(

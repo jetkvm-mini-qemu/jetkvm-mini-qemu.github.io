@@ -513,6 +513,9 @@
 #
 # @memory: synonym for @ringbuf (since 1.5)
 #
+# @wasm: the JavaScript of the page, in a build for the web
+#     (Emscripten) (since 11.2)
+#
 # Features:
 #
 # @deprecated: Member @memory is deprecated.  Use @ringbuf instead.
@@ -542,7 +545,8 @@
             { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' },
             'vc',
             'ringbuf',
-            { 'name': 'memory', 'features': [ 'deprecated' ] } ] }
+            { 'name': 'memory', 'features': [ 'deprecated' ] },
+            { 'name': 'wasm', 'if': 'CONFIG_EMSCRIPTEN' } ] }
 
 ##
 # @ChardevFileWrapper:
@@ -739,7 +743,9 @@
                       'if': 'CONFIG_DBUS_DISPLAY' },
             'vc': 'ChardevVCWrapper',
             'ringbuf': 'ChardevRingbufWrapper',
-            'memory': 'ChardevRingbufWrapper' } }
+            'memory': 'ChardevRingbufWrapper',
+            'wasm': { 'type': 'ChardevCommonWrapper',
+                      'if': 'CONFIG_EMSCRIPTEN' } } }
 
 ##
 # @ChardevReturn:

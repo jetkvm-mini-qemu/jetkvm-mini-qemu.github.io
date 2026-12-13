@@ -33,6 +33,9 @@ endif
 
 system_ss.add(when: 'CONFIG_TCG', if_true: files('filter-replay.c'))
 
+if host_os == 'emscripten'
+  system_ss.add(files('wasm.c'))
+endif
 if have_l2tpv3
   system_ss.add(files('l2tpv3.c'))
 endif
