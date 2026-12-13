@@ -19,9 +19,10 @@
  * and plays a test sound into it, as a PC playing audio: 48 kHz stereo
  * 16-bit PCM, one packet per high-speed microframe (125 us, 6 frames), the
  * endpoint's interval 1. The sound ("beep" property, on by default) is a
- * soft 880 Hz beep with three fading echoes, once a second. A packet the
- * device has not armed for in time waits (up to 20 ms) and is caught up a
- * frame at a time; older sound is dropped, as a real host's would be lost.
+ * soft two-note chime (E5, C5) every two seconds. A packet the device has
+ * not armed for in time waits (up to 200 ms) and is caught up a frame at a
+ * time; beyond that the sound is delayed, never skipped, so that a slow
+ * host (QEMU in a browser) does not cut the waveform.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -147,14 +148,15 @@ typedef struct HidIface {
 #define SPK_RATE            48000
 #define SPK_UFRAME_NS       125000
 #define SPK_FRAMES_UFRAME   6
-#define SPK_MAX_BACKLOG     (SPK_RATE / 50)         /* 20 ms */
+#define SPK_MAX_BACKLOG     (SPK_RATE / 5)          /* 200 ms */
+#define SPK_LOOP            (2 * SPK_RATE)          /* the sound: 2 s */
 
 typedef struct Speaker {
     bool found;                 /* streaming interface with an iso OUT ep */
     uint8_t iface, alt, ep;
     uint16_t max_packet;
     bool streaming;             /* alternate setting selected */
-    uint32_t pos;               /* next sample of the 1 s loop */
+    uint32_t pos;               /* next sample of the loop */
     uint32_t backlog;           /* frames due but not delivered yet */
     int64_t next_ns;            /* next microframe */
     uint64_t delivered, dropped;
@@ -192,7 +194,7 @@ struct Esp32P4UsbOtgState {
 
     Speaker spk;
     bool beep;                  /* play the test sound */
-    int16_t *sound;             /* SPK_RATE mono samples: one second */
+    int16_t *sound;             /* SPK_LOOP mono samples */
     QEMUTimer *spk_timer;
 
     Esp32P4UsbInput input;
@@ -862,7 +864,7 @@ static void enum_finish(Esp32P4UsbOtgState *s)
             otg_log("audio: the speaker refused alternate setting %d", s->spk.alt);
             s->spk.streaming = false;
         } else {
-            otg_log("audio: playing a beep with echoes every second into the "
+            otg_log("audio: playing a chime every two seconds into the "
                     "speaker (48 kHz stereo)");
             s->spk.pos = s->spk.backlog = 0;
             s->spk.next_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + SPK_UFRAME_NS;
@@ -877,33 +879,37 @@ static void enum_finish(Esp32P4UsbOtgState *s)
 /* ---------------- speaker: the test sound ---------------- */
 
 /*
- * One second of sound: at 0 s a soft 880 Hz beep (120 ms, raised-cosine
- * envelope, about -20 dBFS), then echoes 180, 360 and 540 ms later, each
- * quieter and a little duller (lowpassed), as a beep in a large room.
+ * Two seconds of sound: a soft two-note chime, E5 at 0 s and C5 at 0.5 s,
+ * as a doorbell. Each note is bell-like (fundamental with weaker second and
+ * third harmonics that die out faster), with a 6 ms attack and an
+ * exponential decay; the loop ends in silence, so that it joins smoothly.
+ * Peak about -16 dBFS.
  */
 static int16_t *spk_make_sound(void)
 {
-    float *mix = g_new0(float, SPK_RATE);
-    int16_t *out = g_new(int16_t, SPK_RATE);
-    const int beep_len = SPK_RATE * 120 / 1000;
-    static const struct { int delay_ms; float gain, dull; } taps[] = {
-        { 0, 1.0f, 0.0f }, { 180, 0.42f, 0.55f },
-        { 360, 0.18f, 0.75f }, { 540, 0.08f, 0.85f },
+    float *mix = g_new0(float, SPK_LOOP);
+    int16_t *out = g_new(int16_t, SPK_LOOP);
+    static const struct { int start_ms; float freq; } notes[] = {
+        { 0, 659.26f }, { 500, 523.25f },
     };
+    const int attack = SPK_RATE * 6 / 1000, len = SPK_RATE * 14 / 10;
 
-    for (size_t t = 0; t < ARRAY_SIZE(taps); t++) {
-        int start = SPK_RATE * taps[t].delay_ms / 1000;
-        float lp = 0;
-        for (int i = 0; i < beep_len && start + i < SPK_RATE; i++) {
-            float env = 0.5f - 0.5f * cosf(2 * (float)G_PI * i / beep_len);
-            float tone = sinf(2 * (float)G_PI * 880 * i / SPK_RATE) +
-                         0.15f * sinf(2 * (float)G_PI * 1760 * i / SPK_RATE);
-            float v = 0.1f * env * tone;
-            lp = taps[t].dull * lp + (1 - taps[t].dull) * v;
-            mix[start + i] += taps[t].gain * lp;
+    for (size_t n = 0; n < ARRAY_SIZE(notes); n++) {
+        int start = SPK_RATE * notes[n].start_ms / 1000;
+        for (int i = 0; i < len && start + i < SPK_LOOP; i++) {
+            float t = (float)i / SPK_RATE;
+            float env = i < attack ? 0.5f - 0.5f * cosf((float)G_PI * i / attack)
+                                   : expf(-(t - (float)attack / SPK_RATE) / 0.32f);
+            float w = 2 * (float)G_PI * notes[n].freq * t;
+            float v = sinf(w) + 0.30f * expf(-t / 0.12f) * sinf(2 * w) +
+                      0.12f * expf(-t / 0.06f) * sinf(3 * w);
+            if (i > len - SPK_RATE / 10) {           /* fade the tail out */
+                env *= (float)(len - i) / (SPK_RATE / 10);
+            }
+            mix[start + i] += 0.13f * env * v;
         }
     }
-    for (int i = 0; i < SPK_RATE; i++) {
+    for (int i = 0; i < SPK_LOOP; i++) {
         out[i] = (int16_t)CLAMP(lrintf(mix[i] * 32767), -32768, 32767);
     }
     g_free(mix);
@@ -920,10 +926,9 @@ static void spk_tick(void *opaque)
         return;
     }
     k->backlog += SPK_FRAMES_UFRAME;
-    if (k->backlog > SPK_MAX_BACKLOG) {             /* lost, as on a bus */
-        uint32_t lost = k->backlog - SPK_MAX_BACKLOG;
-        k->pos = (k->pos + lost) % SPK_RATE;
-        k->dropped += lost;
+    if (k->backlog > SPK_MAX_BACKLOG) {
+        /* too late: delay the sound rather than skip it (no click) */
+        k->dropped += k->backlog - SPK_MAX_BACKLOG;
         k->backlog = SPK_MAX_BACKLOG;
     }
     uint32_t ctl = REG(s, DOEP(k->ep) + EP_CTL);
@@ -934,7 +939,7 @@ static void spk_tick(void *opaque)
         uint8_t pkt[4 * (SPK_FRAMES_UFRAME + 1)];
         for (uint32_t i = 0; i < n; i++) {
             int16_t v = s->sound[k->pos];
-            k->pos = (k->pos + 1) % SPK_RATE;
+            k->pos = (k->pos + 1) % SPK_LOOP;
             stw_le_p(pkt + 4 * i, v);           /* left */
             stw_le_p(pkt + 4 * i + 2, v);       /* right */
         }
@@ -946,7 +951,7 @@ static void spk_tick(void *opaque)
      * restart it from now rather than replaying every missed microframe. */
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     k->next_ns += SPK_UFRAME_NS;
-    if (k->next_ns < now - 20 * 1000 * 1000) {
+    if (k->next_ns < now - 200 * 1000 * 1000) {
         k->next_ns = now + SPK_UFRAME_NS;
     }
     timer_mod(s->spk_timer, k->next_ns);

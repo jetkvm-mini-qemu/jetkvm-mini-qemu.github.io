@@ -278,7 +278,7 @@ static void cam_draw_overlay(Esp32P4CameraState *s)
              tm.tm_hour, tm.tm_min, tm.tm_sec, s->frames,
              !in ? "not modelled" :
              !in->connected ? "waiting for the device" :
-             in->speaker ? "keyboard + mouse + speaker (beep every second)"
+             in->speaker ? "keyboard + mouse + speaker (chime every 2 s)"
                          : "keyboard + mouse connected");
     put_text(s, 32, status_top(s) + 16, 1, line, 255, 220, 120);
 
