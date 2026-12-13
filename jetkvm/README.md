@@ -12,12 +12,17 @@ page plays).
 
 ## Build and run
 
-With podman, nothing else to install:
-
 ```sh
-./container.sh ./build.sh      # first run builds the container image (Emscripten, libraries)
-./container.sh ./run.sh        # serves web/ on http://127.0.0.1:8090/
+./build.sh      # builds in a podman container; the host needs only podman
+./run.sh        # serves web/ on http://127.0.0.1:8090/ (needs python3)
 ```
+
+`build.sh` runs itself in a container made from the `Dockerfile` (Debian,
+Emscripten 5.0.2 and the libraries QEMU needs, built for wasm64) by
+`container.sh`, on first use and whenever the Dockerfile changes. QEMU's
+configure also fetches its `dtc` and `keycodemapdb` subprojects on the first
+build. `./container.sh COMMAND` runs any other command in that container,
+`./container.sh ./run.sh` for instance.
 
 `build.sh` writes `web/`, a self-contained static folder:
 
@@ -34,16 +39,18 @@ a service worker and SharedArrayBuffer only to secure contexts. The page
 needs no special headers: its service worker adds the cross-origin isolation
 headers. It needs a recent Chrome, Edge or Firefox (WebAssembly memory64).
 
-Without the container, `build.sh` needs git, curl, python3 with venv, make,
-autotools, pkg-config, ninja and a C compiler, and installs Emscripten and
-the wasm libraries in `build/wasm-cache` (about 2.5 GB). `run.sh` needs only
-python3. Options: `OUT=dir` (both), `PORT=`, `BIND=` (run.sh).
+To share it, host `web/` on any static https host, GitHub Pages for
+instance: copy the folder's files to the published branch or folder. The
+emulator runs entirely in each visitor's browser.
+
+Options: `OUT=dir` (both; for build.sh, a folder under this one or the
+current one), `PORT=`, `BIND=` (run.sh).
 
 ## Using the page
 
 The page asks for the board first, then downloads the latest firmware
 release and boots it. **Firmware...** (top right) lists the releases (from
-the GitHub API, dev builds left out) and takes an image of your own (a full
+the GitHub API, dev builds left out; 0.5.25 if GitHub does not answer) and takes an image of your own (a full
 flash image, `jetkvm-mini-*-full-*.bin`, kept in the browser). Release
 images come from JetKVM's update server,
 `https://update.jetkvm.com/mini/<version>/skus/jetkvm-mini-{ethernet,wireless}/jetkvm-mini-full.bin`,
