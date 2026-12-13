@@ -1,0 +1,48 @@
+# Build the JetKVM Mini web emulator (./build.sh, in its podman container)
+# and publish web/ on GitHub Pages. In the repository's settings, Pages >
+# Build and deployment > Source must be "GitHub Actions".
+#
+# Each run makes the container image (Emscripten and the wasm libraries,
+# about 20 minutes), then builds QEMU and the page.
+
+name: Publish the web emulator
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the container image
+        run: ./container.sh true
+
+      - name: Build
+        run: ./build.sh
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

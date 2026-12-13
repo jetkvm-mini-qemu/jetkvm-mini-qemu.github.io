@@ -39,9 +39,11 @@ a service worker and SharedArrayBuffer only to secure contexts. The page
 needs no special headers: its service worker adds the cross-origin isolation
 headers. It needs a recent Chrome, Edge or Firefox (WebAssembly memory64).
 
-To share it, host `web/` on any static https host, GitHub Pages for
-instance: copy the folder's files to the published branch or folder. The
-emulator runs entirely in each visitor's browser.
+To share it, host `web/` on any static https host: the emulator runs
+entirely in each visitor's browser. On GitHub, `.github/workflows/pages.yml`
+builds and publishes it on GitHub Pages at each push of the `master` branch
+(set Settings > Pages > Source to "GitHub Actions"; the first run takes about
+20 minutes, for the container image, which is then cached).
 
 Options: `OUT=dir` (both; for build.sh, a folder under this one or the
 current one), `PORT=`, `BIND=` (run.sh).
