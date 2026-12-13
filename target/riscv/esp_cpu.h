@@ -21,6 +21,7 @@
 #endif
 
 #include "accel/tcg/cpu-ops.h"
+#include "esp_pie.h"
 
 #define ESP_CPU_IRQ_LINES_NAME "espressif-cpu-irq-lines"
 
@@ -165,10 +166,12 @@ typedef struct EspRISCVCPU {
     uint32_t dsp_status;   /* 0x80a */
 
     /* Hardware loop and PIE state (ESP32-P4).  IDF's FreeRTOS port turns both
-     * off at scheduler start.  The instructions themselves are not modelled:
-     * they raise an illegal instruction exception whatever the state is. */
+     * off at scheduler start.  The hardware loop instructions are not
+     * modelled; the PIE subset that IDF uses is, with "pie" set. */
     uint32_t hwlp_state;   /* 0x7f1 */
     uint32_t pie_state;    /* 0x7f2 */
+    bool has_pie;          /* PIE SIMD instructions (esp_pie.c) */
+    EspPieState pie;
 
     /* Reason for the last illegal instruction exception on cores with
      * coprocessors (0x7f0).  Latched when the exception is taken. */

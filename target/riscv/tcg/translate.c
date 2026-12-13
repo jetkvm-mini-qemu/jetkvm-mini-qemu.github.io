@@ -1245,8 +1245,22 @@ static uint32_t opcode_at(DisasContextBase *dcbase, target_ulong pc)
 /* The specification allows for longer insns, but not supported by qemu. */
 #define MAX_INSN_LEN  4
 
+/* Espressif PIE (ESP32-P4): executed by helper_esp_pie (esp_pie.c) */
+#include "esp_pie.h"
+
+static bool decode_xesppie(DisasContext *ctx, uint32_t insn)
+{
+    if (!esp_pie_match(insn)) {
+        return false;
+    }
+    decode_save_opc(ctx, 0);
+    gen_helper_esp_pie(tcg_env, tcg_constant_i32(insn));
+    return true;
+}
+
 const RISCVDecoder decoder_table[] = {
     { always_true_p, decode_insn32 },
+    { has_xesppie_p, decode_xesppie },
     { has_xmips_p, decode_xmips},
     { has_xthead_p, decode_xthead},
     { has_XVentanaCondOps_p, decode_XVentanaCodeOps},

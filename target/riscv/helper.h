@@ -1,5 +1,7 @@
 /* Exceptions */
 DEF_HELPER_2(raise_exception, noreturn, env, i32)
+/* Espressif PIE: reads and writes GPRs, may raise */
+DEF_HELPER_2(esp_pie, void, env, i32)
 
 /* Floating Point - rounding mode */
 DEF_HELPER_FLAGS_2(set_rounding_mode, TCG_CALL_NO_WG, void, env, i32)

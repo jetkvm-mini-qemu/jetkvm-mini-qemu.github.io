@@ -163,6 +163,7 @@ BOOL_FIELD(ext_xmipslsp)
 BOOL_FIELD(ext_xlrbr)
 BOOL_FIELD(ext_xsfvqmaccdod)
 BOOL_FIELD(ext_xsfvqmaccqoq)
+BOOL_FIELD(ext_xesppie) /* Espressif ESP32-P4 PIE SIMD subset */
 
 BOOL_FIELD(big_endian)
 BOOL_FIELD(mmu)

@@ -694,6 +694,7 @@ static void esp_cpu_reset(void *opaque)
     cpu->mexstatus = 0;
     cpu->hwlp_state = 0;
     cpu->pie_state = 0;
+    memset(&cpu->pie, 0, sizeof(cpu->pie));
     cpu->dsp_state = 0;
     cpu->dsp_xacc_l = 0;
     cpu->dsp_xacc_h = 0;
@@ -725,6 +726,7 @@ static void esp_cpu_realize(DeviceState *dev, Error **errp)
     EspRISCVCPUClass *klass = ESP_CPU_GET_CLASS(dev);
 
     espcpu->parent_obj.env.mhartid = espcpu->hartid_base;
+    espcpu->parent_obj.cfg.ext_xesppie = espcpu->has_pie;  /* before decoders */
     qemu_register_reset(esp_cpu_reset, espcpu);
 
     klass->parent_realize(dev, errp);
@@ -912,6 +914,7 @@ static const Property riscv_harts_props[] = {
     DEFINE_PROP_BOOL("has-pmp32", EspRISCVCPU, has_pmp32, false),
     DEFINE_PROP_BOOL("clic-ext-irq", EspRISCVCPU, clic_ext_irq, false),
     DEFINE_PROP_BOOL("mie-as-bitmap", EspRISCVCPU, mie_as_bitmap, false),
+    DEFINE_PROP_BOOL("pie", EspRISCVCPU, has_pie, false),
 };
 
 
