@@ -494,6 +494,7 @@ static void esp32p4_machine_init(MachineState *machine)
         qdev_prop_set_bit(cpu_dev, "has-pma", true);
         qdev_prop_set_bit(cpu_dev, "has-pmp32", true);
         qdev_prop_set_bit(cpu_dev, "clic-ext-irq", true);
+        qdev_prop_set_bit(cpu_dev, "pie", true);        /* PIE SIMD subset */
 
         CPURISCVState *env = &ms->cpu[i].parent_obj.env;
         env->misa_ext |= RVA | RVF;
