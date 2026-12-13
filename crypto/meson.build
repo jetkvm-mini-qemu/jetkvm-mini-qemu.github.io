@@ -54,6 +54,15 @@ endif
 system_ss.add(when: gnutls, if_true: files('tls-cipher-suites.c'))
 
 util_ss.add(files(
+  'sha512_t-internal.c',
+  'sha512_256-internal.c',
+  'sha512_224-internal.c',
+  'sha512-internal.c',
+  'sha384-internal.c',
+  'sha256-internal.c',
+  'sha224-internal.c',
+  'sha1-internal.c',
+  'hmac256-internal.c',
   'aes.c',
   'aes-helpers.c',
   'clmul.c',
