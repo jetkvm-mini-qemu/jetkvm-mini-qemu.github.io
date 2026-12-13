@@ -1338,7 +1338,13 @@ static void c5_power_on(Esp32C5HostedState *s)
     s->xfer.active = false;
     timer_del(s->scan_timer);
     timer_del(s->connect_timer);
-    g_queue_clear_full(&s->to_host, (GDestroyNotify)g_byte_array_unref);
+    /*
+     * Not g_queue_clear_full(): glib calls the free function through a
+     * GFunc (two arguments), which traps on WebAssembly.
+     */
+    while (!g_queue_is_empty(&s->to_host)) {
+        g_byte_array_unref(g_queue_pop_head(&s->to_host));
+    }
     if (s->cur) {
         g_byte_array_unref(s->cur);
         s->cur = NULL;
