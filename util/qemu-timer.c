@@ -23,6 +23,10 @@
  */
 
 #include "qemu/osdep.h"
+#ifdef EMSCRIPTEN
+#include <emscripten/threading.h>
+#include <math.h>
+#endif
 #include "qemu/main-loop.h"
 #include "qemu/timer.h"
 #include "qemu/lockable.h"
@@ -321,6 +325,42 @@ int qemu_timeout_ns_to_ms(int64_t ns)
 }
 
 
+#ifdef EMSCRIPTEN
+/*
+ * Emscripten has no ppoll(), and its poll() is an asynchronous call proxied
+ * to the browser's main thread, which a thread cannot make in the middle of
+ * Asyncify-instrumented code. The descriptors QEMU polls there are only the
+ * pipes of event notifiers (there is no other I/O), so wait for
+ * event_notifier_set() instead: qemu_poll_wake() bumps a counter that this
+ * waits on with the timeout. When woken, every descriptor is reported
+ * ready: their handlers read without blocking, so a spurious wakeup costs
+ * a failed read.
+ */
+static uint32_t poll_wake_seq;
+
+void qemu_poll_wake(void)
+{
+    qatomic_inc(&poll_wake_seq);
+    emscripten_futex_wake(&poll_wake_seq, INT_MAX);
+}
+
+int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
+{
+    uint32_t seq = qatomic_read(&poll_wake_seq);
+
+    if (timeout != 0) {
+        emscripten_futex_wait(&poll_wake_seq, seq,
+                              timeout < 0 ? INFINITY : timeout / 1e6);
+    }
+    if (qatomic_read(&poll_wake_seq) == seq) {
+        return 0;
+    }
+    for (guint i = 0; i < nfds; i++) {
+        fds[i].revents = fds[i].events & (G_IO_IN | G_IO_OUT);
+    }
+    return nfds;
+}
+#else
 /* qemu implementation of g_poll which uses a nanosecond timeout but is
  * otherwise identical to g_poll
  */
@@ -346,6 +386,7 @@ int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
     return g_poll(fds, nfds, qemu_timeout_ns_to_ms(timeout));
 #endif
 }
+#endif /* EMSCRIPTEN */
 
 
 void timer_init_full(QEMUTimer *ts,

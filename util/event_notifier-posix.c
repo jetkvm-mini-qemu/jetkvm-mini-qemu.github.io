@@ -11,6 +11,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/timer.h"
 #include "qapi/error.h"
 #include "qemu/cutils.h"
 #include "qemu/event_notifier.h"
@@ -119,6 +120,9 @@ int event_notifier_set(EventNotifier *e)
     static const uint64_t value = 1;
     ssize_t ret;
 
+#ifdef EMSCRIPTEN
+    qemu_poll_wake();
+#endif
     if (!e->initialized) {
         return -1;
     }
