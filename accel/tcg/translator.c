@@ -207,6 +207,8 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
             plugin_gen_insn_start(cpu, db);
         }
 
+        vaddr insn_pc = db->pc_next;
+
         /*
          * Disassemble one instruction.  The translate_insn hook should
          * update db->pc_next and db->is_jmp to indicate what should be
@@ -232,6 +234,14 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
         if (db->is_jmp != DISAS_NEXT) {
             break;
         }
+
+#ifndef CONFIG_USER_ONLY
+        /* An I/O access is only allowed in the last insn of a TB */
+        if (tb_is_io_insn(insn_pc)) {
+            db->is_jmp = DISAS_TOO_MANY;
+            break;
+        }
+#endif
 
         /* Stop translation if the output buffer is full,
            or we have executed all of the allowed instructions.  */

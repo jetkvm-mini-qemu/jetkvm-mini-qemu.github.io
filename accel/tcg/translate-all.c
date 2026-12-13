@@ -573,6 +573,25 @@ void tb_check_watchpoint(CPUState *cpu, uintptr_t retaddr)
  *
  * Called by softmmu_template.h, with iothread mutex not held.
  */
+#define IO_INSN_CACHE_BITS 12
+static vaddr io_insn_cache[1 << IO_INSN_CACHE_BITS];
+
+static unsigned io_insn_hash(vaddr pc)
+{
+    return (pc ^ (pc >> IO_INSN_CACHE_BITS)) & ((1 << IO_INSN_CACHE_BITS) - 1);
+}
+
+/* Entries hold pc + 1, so that 0 means empty */
+void tb_note_io_insn(vaddr pc)
+{
+    qatomic_set(&io_insn_cache[io_insn_hash(pc)], pc + 1);
+}
+
+bool tb_is_io_insn(vaddr pc)
+{
+    return qatomic_read(&io_insn_cache[io_insn_hash(pc)]) == pc + 1;
+}
+
 void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
 {
     TranslationBlock *tb;
@@ -596,6 +615,16 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
         cc->tcg_ops->io_recompile_replay_branch(cpu, tb)) {
         cpu->neg.icount_decr.u16.low++;
         n = 2;
+    } else if (!(tb_cflags(tb) & CF_USE_ICOUNT)) {
+        /*
+         * Retranslate this code with a TB ending at the I/O instruction,
+         * so that the next executions do not come back here (icount
+         * relies on these rewinds: keep them there).
+         */
+        tb_note_io_insn(cc->get_pc(cpu));
+        mmap_lock();
+        tb_phys_invalidate(tb, -1);
+        mmap_unlock();
     }
 
     /*

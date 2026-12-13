@@ -145,6 +145,16 @@ G_NORETURN void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr);
 #endif /* CONFIG_USER_ONLY */
 
 void tb_phys_invalidate(TranslationBlock *tb, tb_page_addr_t page_addr);
+
+/*
+ * Guest instructions that made an I/O access in the middle of a TB
+ * (cpu_io_recompile): translation ends a TB after them, so that they
+ * execute as the last instruction, where I/O is allowed, instead of
+ * rewinding the TB on every execution. A small direct-mapped cache:
+ * a lost entry only costs one more recompile.
+ */
+void tb_note_io_insn(vaddr pc);
+bool tb_is_io_insn(vaddr pc);
 void tb_set_jmp_target(TranslationBlock *tb, int n, uintptr_t addr);
 
 void tcg_get_stats(AccelState *accel, GString *buf);
