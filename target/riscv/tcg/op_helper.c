@@ -451,6 +451,10 @@ target_ulong HELPER(mret)(CPURISCVState *env)
     }
     env->mstatus = mstatus;
 
+    if (env->mret_hook) {
+        env->mret_hook(env);
+    }
+
     if (riscv_has_ext(env, RVH) && prev_virt) {
         riscv_cpu_swap_hypervisor_regs(env);
     }
