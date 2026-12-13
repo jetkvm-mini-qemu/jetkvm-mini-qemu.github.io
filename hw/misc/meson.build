@@ -36,6 +36,25 @@ system_ss.add(when: 'CONFIG_MCHP_PFSOC_SYSREG', if_true: files('mchp_pfsoc_sysre
 system_ss.add(when: 'CONFIG_SIFIVE_TEST', if_true: files('sifive_test.c'))
 system_ss.add(when: 'CONFIG_SIFIVE_E_PRCI', if_true: files('sifive_e_prci.c'))
 system_ss.add(when: 'CONFIG_SIFIVE_E_AON', if_true: files('sifive_e_aon.c'))
+system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files(
+  'esp32p4_cache.c',
+  'esp32p4_spi_mem.c',
+  'esp32p4_psram_mem.c',
+  'esp32p4_hp_sys_clkrst.c',
+  'esp32p4_hp_system.c',
+  'esp32p4_lp.c',
+  'esp_sha.c',
+  'esp32c3_sha.c',
+  'esp32p4_sha.c',
+))
+system_ss.add(when: [gcrypt, 'CONFIG_RISCV_ESP32P4'], if_true: files(
+  'esp_aes.c',
+  'esp32c6_aes.c',
+  'esp_rsa.c',
+  'esp32c6_rsa.c',
+  'esp_ecc.c',
+  'esp_ecdsa.c',
+))
 system_ss.add(when: 'CONFIG_SIFIVE_U_OTP', if_true: files('sifive_u_otp.c'))
 system_ss.add(when: 'CONFIG_SIFIVE_U_PRCI', if_true: files('sifive_u_prci.c'))
 system_ss.add(when: 'CONFIG_K230_DECOMP_GZIP', if_true: files('k230_decomp_gzip.c'))
