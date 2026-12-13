@@ -201,3 +201,10 @@ config MILKV_DUO
     depends on RISCV64
     default y
     select SOPHGO_CV1800B
+
+config RISCV_ESP32P4
+    bool
+    default y
+    depends on RISCV32
+    select OPENCORES_ETH
+    select UNIMP

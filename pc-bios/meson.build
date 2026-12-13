@@ -57,6 +57,7 @@ blobs = [
   'efi-virtio.rom',
   'efi-e1000e.rom',
   'efi-vmxnet3.rom',
+  'esp32p4-rom.bin',
   'qemu-nsis.bmp',
   'multiboot_dma.bin',
   'linuxboot_dma.bin',

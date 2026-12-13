@@ -27,4 +27,11 @@ riscv_ss.add(when: 'CONFIG_K230', if_true: files('k230.c'))
 riscv_ss.add(when: 'CONFIG_SOPHGO_CV1800B', if_true: files('cv1800b.c'))
 riscv_ss.add(when: 'CONFIG_MILKV_DUO', if_true: files('milkv_duo.c'))
 
+riscv_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files(
+        'esp32c3_clk.c',
+        'esp32p4_clk.c',
+        'esp32p4.c',
+        'esp32p4_intmatrix.c',
+))
+
 hw_arch += {'riscv': riscv_ss}
