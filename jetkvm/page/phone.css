@@ -1,0 +1,30 @@
+#phone { background:#0f1520; border-radius:14px;
+         padding:14px 18px; box-shadow:inset 0 0 0 1px #2c3646; font-size:14px }
+#phone h3 { margin:0 0 8px; font-size:14px; color:#e2e8f0; display:flex;
+            justify-content:space-between }
+#phone h3 small { color:#64748b; font-weight:400 }
+#phone .row { display:flex; gap:8px; align-items:center; margin:6px 0 }
+#phone input { flex:1; background:#1d2430; color:#e2e8f0; border:1px solid #3b4556;
+               border-radius:8px; padding:7px 9px; font:inherit }
+#phone .act { width:auto; height:auto; border-radius:8px; padding:7px 14px;
+              background:#2563eb; border:0; color:#fff; font-weight:600 }
+#phone .act.sec { background:#334155 }
+#phone .act:disabled { opacity:.5; cursor:default }
+#phone .net { display:flex; justify-content:space-between; padding:7px 10px;
+              border-radius:8px; background:#1d2430; margin:4px 0; cursor:pointer }
+#phone .net:hover, #phone .net.sel { background:#27324a }
+#phone .net span { color:#94a3b8; font-size:13px }
+#phone .msg { color:#94a3b8; margin:6px 0 }
+#phone .err { color:#f87171; margin:6px 0 }
+#phone .ok { color:#4ade80; margin:6px 0 }
+#phone .info { margin-top:10px; padding:8px 10px; border-radius:8px;
+               background:#162033; color:#94a3b8; font-size:13px; line-height:1.6 }
+#phone .info b { color:#cbd5e1 }
+#phone .info a { color:#93c5fd }
+#phone .info span { color:#64748b }
+#phone .info code, #phone .pw code { color:#fde68a; background:#0b0f16; padding:1px 5px;
+                    border-radius:4px; user-select:all }
+#phone details { color:#64748b; font-size:12px; margin-top:6px }
+#phone pre { margin:4px 0 0; white-space:pre-wrap }
+#phone .pw { margin-top:8px; font-size:13px; color:#94a3b8 }
+#phone .pw code { margin-left:4px }
