@@ -167,7 +167,7 @@ static void h264_load_frame(Esp32P4H264State *s, uint32_t src, uint32_t w,
 {
     uint32_t pw = s->pw, ph = s->ph, cw = pw / 2;
     size_t line_len;
-    g_autofree uint8_t *line = NULL;
+    g_autofree uint8_t *frame = NULL;
 
     /* 4: YUV420 packed O_UYY_E_VYY (line 0: U Y Y, line 1: V Y Y),
      * 3: YUV422 packed (Y U Y V), 5: GRAY; others are treated as GRAY. */
@@ -178,55 +178,55 @@ static void h264_load_frame(Esp32P4H264State *s, uint32_t src, uint32_t w,
     } else {
         line_len = w;
     }
-    line = g_malloc(line_len);
+    /* the whole picture in one access: per-line or per-byte DMA reads
+     * cost far more than the conversion */
+    frame = g_malloc((size_t)h * line_len);
+    dma_memory_read(&address_space_memory, src, frame, (size_t)h * line_len,
+                    MEMTXATTRS_UNSPECIFIED);
     memset(s->u, 128, cw * (ph / 2));
     memset(s->v, 128, cw * (ph / 2));
 
     for (uint32_t row = 0; row < ph; row++) {
         uint32_t sr = MIN(row, h - 1);
+        const uint8_t *line = frame + (size_t)sr * line_len;
         uint8_t *yl = s->y + row * pw;
-        dma_memory_read(&address_space_memory, src + sr * line_len, line,
-                        line_len, MEMTXATTRS_UNSPECIFIED);
-        for (uint32_t x = 0; x < pw; x++) {
-            uint32_t sx = MIN(x, w - 1);
-            if (color_space == 4) {
-                yl[x] = line[(sx / 2) * 3 + 1 + (sx & 1)];
-            } else if (color_space == 3) {
-                yl[x] = line[sx * 2];
-            } else {
-                yl[x] = line[sx];
+        uint32_t full = MIN(pw, w);     /* columns inside the source */
+
+        if (color_space == 4) {
+            for (uint32_t x = 0; x < full; x++) {
+                yl[x] = line[(x / 2) * 3 + 1 + (x & 1)];
             }
+        } else if (color_space == 3) {
+            for (uint32_t x = 0; x < full; x++) {
+                yl[x] = line[x * 2];
+            }
+        } else {
+            memcpy(yl, line, full);
+        }
+        if (full < pw) {
+            memset(yl + full, yl[full - 1], pw - full);
         }
         if (row & 1) {
             continue;
         }
         /* chroma of the 2x2 block starting on this row */
-        for (uint32_t cx = 0; cx < cw; cx++) {
-            uint32_t sx = MIN(cx * 2, w - 2);
-            uint8_t cu, cv;
-            if (color_space == 4) {
-                uint8_t c0 = line[(sx / 2) * 3];
-                uint8_t c1;
-                uint32_t nr = MIN(sr + 1, h - 1);
-                uint8_t tmp;
-                dma_memory_read(&address_space_memory,
-                                src + nr * line_len + (sx / 2) * 3, &tmp, 1,
-                                MEMTXATTRS_UNSPECIFIED);
-                c1 = tmp;
-                /* row pairs: even line carries U, odd line V */
-                if ((sr & 1) == 0) {
-                    cu = c0; cv = c1;
-                } else {
-                    cu = c1; cv = c0;
-                }
-            } else if (color_space == 3) {
-                cu = line[(sx / 2) * 4 + 1];
-                cv = line[(sx / 2) * 4 + 3];
-            } else {
-                cu = cv = 128;
+        uint8_t *ul = s->u + (row / 2) * cw, *vl = s->v + (row / 2) * cw;
+        if (color_space == 4) {
+            /* row pairs: even line carries U, odd line V */
+            const uint8_t *next = frame + (size_t)MIN(sr + 1, h - 1) * line_len;
+            const uint8_t *ulin = (sr & 1) ? next : line;
+            const uint8_t *vlin = (sr & 1) ? line : next;
+            for (uint32_t cx = 0; cx < cw; cx++) {
+                uint32_t i = (MIN(cx * 2, w - 2) / 2) * 3;
+                ul[cx] = ulin[i];
+                vl[cx] = vlin[i];
             }
-            s->u[(row / 2) * cw + cx] = cu;
-            s->v[(row / 2) * cw + cx] = cv;
+        } else if (color_space == 3) {
+            for (uint32_t cx = 0; cx < cw; cx++) {
+                uint32_t i = (MIN(cx * 2, w - 2) / 2) * 4;
+                ul[cx] = line[i + 1];
+                vl[cx] = line[i + 3];
+            }
         }
     }
 }
