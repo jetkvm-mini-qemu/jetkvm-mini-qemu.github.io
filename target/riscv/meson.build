@@ -30,6 +30,7 @@ riscv_system_ss.add(files(
   'time_helper.c',
   'riscv-qmp-cmds.c',
 ))
+riscv_system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files('esp_cpu.c'))
 
 subdir('tcg')
 subdir('kvm')
