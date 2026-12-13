@@ -1836,8 +1836,9 @@ if not gnutls_crypto.found()
                         required: get_option('gcrypt'))
     # Debian has removed -lgpg-error from libgcrypt-config
     # as it "spreads unnecessary dependencies" which in
-    # turn breaks static builds...
-    if gcrypt.found() and get_option('prefer_static')
+    # turn breaks static builds...  (With Emscripten, cc.find_library()
+    # only looks in the SDK; the libgcrypt.pc built for it lists gpg-error.)
+    if gcrypt.found() and get_option('prefer_static') and host_os != 'emscripten'
       gcrypt = declare_dependency(dependencies:
         [gcrypt,
          cc.find_library('gpg-error', required: true)],
