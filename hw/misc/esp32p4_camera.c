@@ -276,8 +276,10 @@ static void cam_draw_overlay(Esp32P4CameraState *s)
     fill_rect(s, 0, status_top(s), W, 48, BG_R, BG_G, BG_B);
     snprintf(line, sizeof(line), "%02d:%02d:%02d  frame %" PRIu64 "  USB: %s",
              tm.tm_hour, tm.tm_min, tm.tm_sec, s->frames,
-             !in ? "not modelled" : in->connected ? "keyboard + mouse connected"
-                                                 : "waiting for the device");
+             !in ? "not modelled" :
+             !in->connected ? "waiting for the device" :
+             in->speaker ? "keyboard + mouse + speaker (beep every second)"
+                         : "keyboard + mouse connected");
     put_text(s, 32, status_top(s) + 16, 1, line, 255, 220, 120);
 
     /* pointer: a red square centred on the absolute position */

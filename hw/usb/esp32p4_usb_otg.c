@@ -14,6 +14,15 @@
  * are decoded (keyboard keys, pointer position, buttons, wheel) and made
  * available to other models through esp32p4_usb_host_get_input().
  *
+ * If the device has a USB Audio Class 2 speaker (an isochronous OUT
+ * streaming interface), the host selects its streaming alternate setting
+ * and plays a test sound into it, as a PC playing audio: 48 kHz stereo
+ * 16-bit PCM, one packet per high-speed microframe (125 us, 6 frames), the
+ * endpoint's interval 1. The sound ("beep" property, on by default) is a
+ * soft 880 Hz beep with three fading echoes, once a second. A packet the
+ * device has not armed for in time waits (up to 20 ms) and is caught up a
+ * frame at a time; older sound is dropped, as a real host's would be lost.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
@@ -24,6 +33,8 @@
 #include "hw/core/sysbus.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
+#include "qemu/bswap.h"
+#include <math.h>
 #include "system/dma.h"
 #include "system/address-spaces.h"
 #include "qom/object.h"
@@ -131,6 +142,24 @@ typedef struct HidIface {
 
 #define MAX_HID 4
 
+/* USB Audio Class 2 speaker: 48 kHz stereo 16-bit, one high-speed microframe
+ * (125 us) per packet */
+#define SPK_RATE            48000
+#define SPK_UFRAME_NS       125000
+#define SPK_FRAMES_UFRAME   6
+#define SPK_MAX_BACKLOG     (SPK_RATE / 50)         /* 20 ms */
+
+typedef struct Speaker {
+    bool found;                 /* streaming interface with an iso OUT ep */
+    uint8_t iface, alt, ep;
+    uint16_t max_packet;
+    bool streaming;             /* alternate setting selected */
+    uint32_t pos;               /* next sample of the 1 s loop */
+    uint32_t backlog;           /* frames due but not delivered yet */
+    int64_t next_ns;            /* next microframe */
+    uint64_t delivered, dropped;
+} Speaker;
+
 struct Esp32P4UsbOtgState {
     SysBusDevice parent_obj;
 
@@ -160,6 +189,11 @@ struct Esp32P4UsbOtgState {
     int nhid;
     HidIface hid[MAX_HID];
     int hid_cursor;
+
+    Speaker spk;
+    bool beep;                  /* play the test sound */
+    int16_t *sound;             /* SPK_RATE mono samples: one second */
+    QEMUTimer *spk_timer;
 
     Esp32P4UsbInput input;
 };
@@ -653,10 +687,11 @@ static void hid_report(Esp32P4UsbOtgState *s, HidIface *h, const uint8_t *rep,
 static void parse_config(Esp32P4UsbOtgState *s)
 {
     const uint8_t *c = s->config;
-    int cur_iface = -1, cur_class = 0, cur_proto = 0;
+    int cur_iface = -1, cur_class = 0, cur_proto = 0, cur_sub = 0, cur_alt = 0;
     HidIface *cur_hid = NULL;
 
     s->nhid = 0;
+    memset(&s->spk, 0, sizeof(s->spk));
     for (int i = 0; i + 1 < s->config_len && c[i] >= 2; i += c[i]) {
         const uint8_t *d = c + i;
         if (i + d[0] > s->config_len) {
@@ -668,7 +703,9 @@ static void parse_config(Esp32P4UsbOtgState *s)
                 break;
             }
             cur_iface = d[2];
+            cur_alt = d[3];
             cur_class = d[5];
+            cur_sub = d[6];
             cur_proto = d[7];
             cur_hid = NULL;
             otg_log("  interface %d: class 0x%02x subclass 0x%02x protocol %d",
@@ -688,6 +725,18 @@ static void parse_config(Esp32P4UsbOtgState *s)
         case 5:                                         /* endpoint */
             if (cur_hid && d[0] >= 7 && (d[2] & 0x80) && (d[3] & 3) == 3 && !cur_hid->ep) {
                 cur_hid->ep = d[2] & 0x0f;
+            }
+            /* audio streaming (class 1, subclass 2): isochronous OUT */
+            if (cur_class == 1 && cur_sub == 2 && d[0] >= 7 && !(d[2] & 0x80) &&
+                (d[3] & 3) == 1 && !s->spk.found && (d[2] & 0x0f)) {
+                s->spk.found = true;
+                s->spk.iface = cur_iface;
+                s->spk.alt = cur_alt;
+                s->spk.ep = d[2] & 0x0f;
+                s->spk.max_packet = (d[4] | d[5] << 8) & 0x7ff;
+                otg_log("  audio: speaker on interface %d alternate %d, "
+                        "endpoint 0x%02x (%u bytes)", cur_iface, cur_alt,
+                        s->spk.ep, s->spk.max_packet);
             }
             break;
         }
@@ -769,6 +818,13 @@ static bool enum_next(Esp32P4UsbOtgState *s)
             hid_parse(prev, s->data, s->ctl_failed ? 0 : s->data_len);
         }
         if (k >= s->nhid) {
+            /* then start the speaker's stream, as a PC playing sound */
+            if (s->beep && s->spk.found && !get_report_desc &&
+                !s->spk.streaming) {
+                ctl_start(s, 0x01, 0x0b, s->spk.alt, s->spk.iface, 0);
+                s->spk.streaming = true;    /* confirmed in enum_finish */
+                return true;
+            }
             return false;
         }
         HidIface *h = &s->hid[k];
@@ -801,8 +857,99 @@ static void enum_finish(Esp32P4UsbOtgState *s)
         otg_log("connected: %s on interface %d, endpoint 0x%02x (%d fields)",
                 h->kind, h->iface, 0x80 | h->ep, h->nfields);
     }
+    if (s->spk.streaming) {
+        if (s->ctl_failed) {
+            otg_log("audio: the speaker refused alternate setting %d", s->spk.alt);
+            s->spk.streaming = false;
+        } else {
+            otg_log("audio: playing a beep with echoes every second into the "
+                    "speaker (48 kHz stereo)");
+            s->spk.pos = s->spk.backlog = 0;
+            s->spk.next_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + SPK_UFRAME_NS;
+            timer_mod(s->spk_timer, s->spk.next_ns);
+        }
+    }
+    s->input.speaker = s->spk.streaming;
     s->input.connected = true;
     s->input.generation++;
+}
+
+/* ---------------- speaker: the test sound ---------------- */
+
+/*
+ * One second of sound: at 0 s a soft 880 Hz beep (120 ms, raised-cosine
+ * envelope, about -20 dBFS), then echoes 180, 360 and 540 ms later, each
+ * quieter and a little duller (lowpassed), as a beep in a large room.
+ */
+static int16_t *spk_make_sound(void)
+{
+    float *mix = g_new0(float, SPK_RATE);
+    int16_t *out = g_new(int16_t, SPK_RATE);
+    const int beep_len = SPK_RATE * 120 / 1000;
+    static const struct { int delay_ms; float gain, dull; } taps[] = {
+        { 0, 1.0f, 0.0f }, { 180, 0.42f, 0.55f },
+        { 360, 0.18f, 0.75f }, { 540, 0.08f, 0.85f },
+    };
+
+    for (size_t t = 0; t < ARRAY_SIZE(taps); t++) {
+        int start = SPK_RATE * taps[t].delay_ms / 1000;
+        float lp = 0;
+        for (int i = 0; i < beep_len && start + i < SPK_RATE; i++) {
+            float env = 0.5f - 0.5f * cosf(2 * (float)G_PI * i / beep_len);
+            float tone = sinf(2 * (float)G_PI * 880 * i / SPK_RATE) +
+                         0.15f * sinf(2 * (float)G_PI * 1760 * i / SPK_RATE);
+            float v = 0.1f * env * tone;
+            lp = taps[t].dull * lp + (1 - taps[t].dull) * v;
+            mix[start + i] += taps[t].gain * lp;
+        }
+    }
+    for (int i = 0; i < SPK_RATE; i++) {
+        out[i] = (int16_t)CLAMP(lrintf(mix[i] * 32767), -32768, 32767);
+    }
+    g_free(mix);
+    return out;
+}
+
+/* One microframe: 6 frames are due; send what the armed endpoint takes */
+static void spk_tick(void *opaque)
+{
+    Esp32P4UsbOtgState *s = opaque;
+    Speaker *k = &s->spk;
+
+    if (!k->streaming || s->hstate != HOST_RUNNING) {
+        return;
+    }
+    k->backlog += SPK_FRAMES_UFRAME;
+    if (k->backlog > SPK_MAX_BACKLOG) {             /* lost, as on a bus */
+        uint32_t lost = k->backlog - SPK_MAX_BACKLOG;
+        k->pos = (k->pos + lost) % SPK_RATE;
+        k->dropped += lost;
+        k->backlog = SPK_MAX_BACKLOG;
+    }
+    uint32_t ctl = REG(s, DOEP(k->ep) + EP_CTL);
+    if ((ctl & CTL_EPENA) && !(ctl & CTL_NAKSTS) && !s->gonak) {
+        /* one frame more than nominal to catch up, within the packet size */
+        uint32_t n = MIN(k->backlog, SPK_FRAMES_UFRAME + 1);
+        n = MIN(n, (uint32_t)(k->max_packet / 4));
+        uint8_t pkt[4 * (SPK_FRAMES_UFRAME + 1)];
+        for (uint32_t i = 0; i < n; i++) {
+            int16_t v = s->sound[k->pos];
+            k->pos = (k->pos + 1) % SPK_RATE;
+            stw_le_p(pkt + 4 * i, v);           /* left */
+            stw_le_p(pkt + 4 * i + 2, v);       /* right */
+        }
+        ep_out_give(s, k->ep, pkt, n * 4);
+        k->backlog -= n;
+        k->delivered += n;
+    }
+    /* Keep the microframe grid; after a long stall (the host side paused),
+     * restart it from now rather than replaying every missed microframe. */
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    k->next_ns += SPK_UFRAME_NS;
+    if (k->next_ns < now - 20 * 1000 * 1000) {
+        k->next_ns = now + SPK_UFRAME_NS;
+    }
+    timer_mod(s->spk_timer, k->next_ns);
 }
 
 /* ---------------- host main loop (1 ms) ---------------- */
@@ -815,6 +962,9 @@ static void host_detach(Esp32P4UsbOtgState *s, const char *why)
     s->hstate = HOST_OFF;
     s->phase = CT_IDLE;
     s->nhid = 0;
+    s->spk.streaming = false;
+    timer_del(s->spk_timer);
+    s->input.speaker = false;
     s->input.connected = false;
     s->input.generation++;
 }
@@ -1047,13 +1197,26 @@ static void otg_init(Object *obj)
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
     s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, host_tick, s);
+    s->spk_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, spk_tick, s);
     usb_otg_singleton = s;
 }
+
+static void otg_realize(DeviceState *dev, Error **errp)
+{
+    Esp32P4UsbOtgState *s = ESP32P4_USB_OTG(dev);
+    s->sound = spk_make_sound();
+}
+
+static const Property otg_properties[] = {
+    DEFINE_PROP_BOOL("beep", Esp32P4UsbOtgState, beep, true),
+};
 
 static void otg_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
+    dc->realize = otg_realize;
     device_class_set_legacy_reset(dc, otg_reset);
+    device_class_set_props(dc, otg_properties);
 }
 
 static const TypeInfo otg_info = {

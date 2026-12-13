@@ -18,6 +18,7 @@ typedef struct Esp32P4UsbInput {
     int nkeys;
     int32_t x, y;               /* pointer, 0..32767 */
     uint32_t buttons;
+    bool speaker;               /* playing the test sound into USB audio */
 } Esp32P4UsbInput;
 
 /* NULL if the machine has no such controller */
