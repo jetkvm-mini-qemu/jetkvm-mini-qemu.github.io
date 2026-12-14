@@ -24,7 +24,9 @@
  * time; beyond that the sound is delayed, never skipped, so that a slow
  * host (QEMU in a browser) does not cut the waveform. The tick never runs
  * in the past: on a host too slow for a tick per microframe, the missed
- * microframes join the backlog and the main loop keeps running.
+ * microframes join the backlog and the main loop keeps running. A guest
+ * that takes more than a microframe to handle a packet gets them further
+ * apart (spk_rearmed()), so that the stream never takes all of its time.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -162,6 +164,9 @@ typedef struct Speaker {
     uint32_t backlog;           /* frames due but not delivered yet */
     int64_t next_ns;            /* next microframe */
     uint64_t delivered, dropped;
+    int64_t given_ns;           /* last packet given, not re-armed yet */
+    int64_t busy_ns;            /* the guest's time per packet (average) */
+    int64_t hold_ns;            /* no packet before this */
 } Speaker;
 
 struct Esp32P4UsbOtgState {
@@ -869,6 +874,7 @@ static void enum_finish(Esp32P4UsbOtgState *s)
             otg_log("audio: playing a chime every two seconds into the "
                     "speaker (48 kHz stereo)");
             s->spk.pos = s->spk.backlog = 0;
+            s->spk.given_ns = s->spk.busy_ns = s->spk.hold_ns = 0;
             s->spk.next_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + SPK_UFRAME_NS;
             timer_mod(s->spk_timer, s->spk.next_ns);
         }
@@ -938,7 +944,9 @@ static void spk_tick(void *opaque)
         k->backlog = SPK_MAX_BACKLOG;
     }
     uint32_t ctl = REG(s, DOEP(k->ep) + EP_CTL);
-    if ((ctl & CTL_EPENA) && !(ctl & CTL_NAKSTS) && !s->gonak) {
+    /* armed, and the guest had its time since the last packet */
+    if ((ctl & CTL_EPENA) && !(ctl & CTL_NAKSTS) && !s->gonak &&
+        start >= k->hold_ns) {
         /* one frame more than nominal to catch up, within the packet size */
         uint32_t n = MIN(k->backlog, SPK_FRAMES_UFRAME + 1);
         n = MIN(n, (uint32_t)(k->max_packet / 4));
@@ -950,6 +958,7 @@ static void spk_tick(void *opaque)
             stw_le_p(pkt + 4 * i + 2, v);       /* right */
         }
         ep_out_give(s, k->ep, pkt, n * 4);
+        k->given_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         k->backlog -= n;
         k->delivered += n;
     }
@@ -966,6 +975,39 @@ static void spk_tick(void *opaque)
     k->next_ns += (missed + 1) * SPK_UFRAME_NS;
     k->next_ns = MAX(k->next_ns, end + MAX(end - start, (int64_t)1000));
     timer_mod(s->spk_timer, k->next_ns);
+}
+
+/*
+ * The device armed the speaker endpoint again: the time since the last
+ * packet is what the guest takes to handle one. A real ESP32-P4 takes a
+ * few microseconds, as do QEMU natively (8 us) or in a desktop browser
+ * (40 to 50 us): within a microframe, the stream goes at full rate. A
+ * slower guest (QEMU in a phone's browser: hundreds of microseconds) gets
+ * packets ever further apart, by the cube of how much slower than a
+ * microframe it is: fed one per microframe, its usb_audio task took all of
+ * core 0 and the boot stopped before the network was up. Its sound is late
+ * and choppy, but it runs. A sample counts for at most twice the average
+ * plus a microframe, so that a pause of the browser does not hold a fast
+ * guest.
+ */
+static void spk_rearmed(Esp32P4UsbOtgState *s)
+{
+    Speaker *k = &s->spk;
+
+    if (!k->streaming || !k->given_ns) {
+        return;
+    }
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t t = MIN(now - k->given_ns, 2 * k->busy_ns + SPK_UFRAME_NS);
+    k->busy_ns += (t - k->busy_ns) / 8;
+    k->hold_ns = 0;
+    if (k->busy_ns > SPK_UFRAME_NS) {
+        double slow = (double)k->busy_ns / SPK_UFRAME_NS;
+        k->hold_ns = k->given_ns +
+                     (int64_t)MIN(SPK_UFRAME_NS * slow * slow * slow,
+                                  (double)NANOSECONDS_PER_SECOND);
+    }
+    k->given_ns = 0;
 }
 
 /* ---------------- host main loop (1 ms) ---------------- */
@@ -1143,6 +1185,9 @@ static void otg_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
             if (val & CTL_EPDIS) {
                 ctl &= ~CTL_EPENA;
                 REG(s, DOEP(n) + EP_INT) |= INT_EPDISD;
+            }
+            if (n == s->spk.ep && (ctl & CTL_EPENA)) {
+                spk_rearmed(s);
             }
             REG(s, addr) = ctl;
         } else if (r == EP_INT) {
