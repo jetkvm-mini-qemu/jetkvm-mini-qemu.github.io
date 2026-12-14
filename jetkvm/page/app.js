@@ -43,7 +43,7 @@ function status(s) { $('#status').textContent = s; }
 // --- front panel (st7789 chardev protocol, see panel-server.py) -------------
 class Panel {
   constructor(port) {
-    this.port = port; this.buf = new Uint8Array(0); this.frames = 0;
+    this.port = port; this.buf = new Uint8Array(0);
     this.canvas = $('#panel'); this.ctx = this.canvas.getContext('2d');
     for (const b of document.querySelectorAll('.btn[data-n]')) {
       const n = b.dataset.n;
@@ -79,7 +79,6 @@ class Panel {
       img.data[j] = rgb[i]; img.data[j + 1] = rgb[i + 1]; img.data[j + 2] = rgb[i + 2]; img.data[j + 3] = 255;
     }
     this.ctx.putImageData(img, 0, 0);
-    $('#panel-info').textContent = `frame ${++this.frames}`;
   }
 }
 
