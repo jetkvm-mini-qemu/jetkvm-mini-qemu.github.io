@@ -2,8 +2,10 @@
 # and publish web/ on GitHub Pages. In the repository's settings, Pages >
 # Build and deployment > Source must be "GitHub Actions".
 #
-# Each run makes the container image (Emscripten and the wasm libraries,
-# about 20 minutes), then builds QEMU and the page.
+# The container image (Emscripten and the wasm libraries) is long to make:
+# it is kept in the Actions cache, compressed, under the name
+# ./container.sh gives it (the hash of the Dockerfile and build-deps.sh),
+# and made again only when those change.
 
 name: Publish the web emulator
 
@@ -27,8 +29,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Name the container image
+        id: image
+        run: echo "name=$(./container.sh --image-name)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the container image
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/image.tar.zst
+          key: ${{ steps.image.outputs.name }}
+
+      - name: Load the container image
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | podman load
+
       - name: Build the container image
-        run: ./container.sh true
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          ./container.sh true
+          podman save "${{ steps.image.outputs.name }}" | zstd -T0 -3 -q -o "$RUNNER_TEMP/image.tar.zst"
+
+      - name: Keep the container image
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/image.tar.zst
+          key: ${{ steps.image.outputs.name }}
 
       - name: Build
         run: ./build.sh
