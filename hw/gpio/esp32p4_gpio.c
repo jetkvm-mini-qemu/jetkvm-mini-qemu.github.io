@@ -108,9 +108,15 @@ static uint32_t p4_intr(ESP32P4GPIOState *s, int bank, uint32_t ena_bit)
     return s->status[bank] & v;
 }
 
+/*
+ * The interrupt line goes to the interrupt matrix of both cores, and a pin
+ * interrupts the core(s) its INT_ENA bits name: raise the line for either
+ * core (ESP-IDF enables the core that installed the GPIO ISR service).
+ */
 static void p4_update_irq(ESP32P4GPIOState *s)
 {
-    bool level = p4_intr(s, 0, INT_ENA_CORE0) || p4_intr(s, 1, INT_ENA_CORE0);
+    const uint32_t ena = INT_ENA_CORE0 | INT_ENA_CORE1;
+    bool level = p4_intr(s, 0, ena) || p4_intr(s, 1, ena);
     qemu_set_irq(ESP32_GPIO(s)->irq, level);
 }
 
