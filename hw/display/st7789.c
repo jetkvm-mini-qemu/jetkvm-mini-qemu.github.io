@@ -13,6 +13,9 @@
  * Front panel I/O: if a chardev is given, the model sends the picture
  * as it changes (at most 10 times a second) and on connection:
  *     'F' width(u16 LE) height(u16 LE) then width*height RGB888 bytes
+ * A frame the backend cannot take at once (a full buffer) is finished on
+ * the next ticks before a new one starts: the client never sees a torn
+ * frame.
  * and accepts button commands, one per line:
  *     "press <n>", "release <n>"      (n: index of the button)
  * Buttons are named GPIO outputs "button"[n], high when released (the
@@ -38,6 +41,7 @@
 #define PANEL_W     240
 #define PANEL_H     240
 #define MAX_BUTTONS 4
+#define FRAME_BYTES (5 + PANEL_W * PANEL_H * 3)
 
 struct St7789State {
     DeviceState parent_obj;
@@ -59,6 +63,8 @@ struct St7789State {
     bool sleeping, display_on;
     bool dirty;
     uint32_t frames_sent;
+    uint8_t tx[FRAME_BYTES];        /* the frame being sent */
+    uint32_t tx_off;                /* how much of it went out */
     char line[64];
     int line_len;
 };
@@ -196,9 +202,23 @@ void st7789_transfer(St7789State *s, bool dc, const uint8_t *data, size_t len)
 
 /* ---------------- front panel I/O ---------------- */
 
+/* Send what is left of the frame in tx; true when it all went out */
+static bool st7789_flush(St7789State *s)
+{
+    while (s->tx_off < FRAME_BYTES) {
+        int n = qemu_chr_fe_write(&s->chr, s->tx + s->tx_off,
+                                  FRAME_BYTES - s->tx_off);
+        if (n <= 0) {
+            return false;
+        }
+        s->tx_off += n;
+    }
+    return true;
+}
+
 static void st7789_send_frame(St7789State *s)
 {
-    static uint8_t msg[5 + PANEL_W * PANEL_H * 3];
+    uint8_t *msg = s->tx;
     bool lit = s->display_on && !s->sleeping;
 
     msg[0] = 'F';
@@ -212,15 +232,16 @@ static void st7789_send_frame(St7789State *s)
             memset(dst, 0, PANEL_W * 3);
         }
     }
-    qemu_chr_fe_write_all(&s->chr, msg, sizeof(msg));
+    s->tx_off = 0;
     s->frames_sent++;
+    st7789_flush(s);
 }
 
 static void st7789_tick(void *opaque)
 {
     St7789State *s = opaque;
 
-    if (s->dirty && qemu_chr_fe_backend_open(&s->chr)) {
+    if (qemu_chr_fe_backend_open(&s->chr) && st7789_flush(s) && s->dirty) {
         s->dirty = false;
         st7789_send_frame(s);
     }
@@ -265,6 +286,7 @@ static void st7789_event(void *opaque, QEMUChrEvent event)
 
     if (event == CHR_EVENT_OPENED) {
         s->dirty = true;                /* a new client gets the picture */
+        s->tx_off = FRAME_BYTES;        /* not the end of an older frame */
         s->line_len = 0;
     }
 }
@@ -290,6 +312,7 @@ static void st7789_realize(DeviceState *dev, Error **errp)
         return;
     }
     qdev_init_gpio_out_named(dev, s->button, "button", s->nbuttons);
+    s->tx_off = FRAME_BYTES;            /* nothing to send yet */
     qemu_chr_fe_set_handlers(&s->chr, st7789_can_receive, st7789_receive,
                              st7789_event, NULL, s, NULL, true);
     s->timer = timer_new_ms(QEMU_CLOCK_REALTIME, st7789_tick, s);
