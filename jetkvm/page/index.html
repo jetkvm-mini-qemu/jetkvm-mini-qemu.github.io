@@ -21,7 +21,7 @@
   a#commit:hover { color: var(--fg); text-decoration: underline; }
   #fw-btn { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 4px 12px; font: 600 12px system-ui, sans-serif; cursor: pointer; }
   #start { display: none; position: fixed; inset: 39px 0 0 0; z-index: 5; background: var(--bg);
-           flex-direction: column; align-items: center; justify-content: center; gap: 26px; padding: 24px; }
+           flex-direction: column; align-items: center; gap: 26px; padding: 40px 24px 24px; overflow-y: auto; }
   body.choosing #start { display: flex; }
   #start h2 { margin: 0; font-size: 26px; font-weight: 600; }
   #start .cards { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; }
@@ -31,16 +31,19 @@
   #start .card b { display: block; font-size: 18px; margin-bottom: 6px; }
   #start .card span { color: var(--dim); font-size: 13px; line-height: 1.45; }
   #start p { margin: 0; color: var(--dim); }
-  #start #disclaimer { max-width: 640px; text-align: center; font-size: 12px; line-height: 1.5; margin-top: 12px; }
-  #about { max-width: 640px; text-align: center; display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
-  #about h1 { margin: 0; font-size: 30px; }
+  #start #disclaimer { max-width: 640px; text-align: center; font-size: 10.5px; line-height: 1.45; margin-top: -26px; }
+  #about { max-width: 740px; text-align: center; display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+  #start h1 { margin: 0 0 -8px; font-size: 30px; text-align: center; }
   #product { color: inherit; text-decoration: underline; text-decoration-color: #475569; text-underline-offset: 4px; }
   #product:hover { text-decoration-color: currentColor; }
-  #about p { line-height: 1.5; }
+  #about p { line-height: 1.5; font-size: 13px; }
   #about b { color: var(--fg); font-weight: 600; }
+  #about .warn b { color: inherit; }
+  #about .warn .try { display: block; margin-top: 6px; font-size: 15px; }
   #about .warn { color: #fbbf24; background: #1f1a0b; border: 1px solid #4d3b0b; border-radius: 10px; padding: 10px 14px; }
   #start-fw { background: #334155; color: #fff; border: 0; border-radius: 8px; padding: 6px 14px; font: 600 13px system-ui, sans-serif; cursor: pointer; margin-right: 6px; }
   #start .start-fw { margin-top: -14px; }
+  #start .start-sep { width: min(640px, 100%); border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   #fwpage { position: fixed; inset: 0; z-index: 10; background: #020617c0; display: flex; align-items: center; justify-content: center; padding: 24px; }
   #fwpage[hidden] { display: none; }
   .fw-box { background: var(--panel); border: 1px solid #334155; border-radius: 14px; width: min(880px, 100%); max-height: 100%; display: flex; flex-direction: column; }
@@ -114,7 +117,7 @@
     body.choosing main, body.choosing #right { display: none; }
     #start { position: static; }
     #start h2 { font-size: 22px; }
-    #about h1 { font-size: 26px; }
+    #start h1 { font-size: 26px; }
     #fwpage { padding: 8px; }
     .fw-body { flex-direction: column; overflow: auto; padding: 12px; }
     .fw-list { max-height: none; }
@@ -167,23 +170,24 @@
   </div>
 </aside>
 <div id="start">
-  <div id="about">
-    <h1><a id="product" href="https://jetkvm.com/jetkvm-mini" target="_blank" rel="noopener" title="the JetKVM Mini, on jetkvm.com">JetKVM Mini</a> emulator</h1>
-    <p>This page runs the official firmware, unmodified, on an emulated device: its ESP32-P4 chip, display,
-       buttons, HDMI capture, USB and network. The emulator is <b>QEMU compiled to WebAssembly</b>, and it
-       runs entirely in this browser tab, with no server.</p>
-    <p class="warn">The emulation is slower than the real hardware and than QEMU running natively. Expect a
-       slower boot, a lower frame rate and some audio gaps, especially on a slow machine. Use it to try the
-       firmware, not to judge its speed.</p>
-  </div>
-  <h2>Which JetKVM Mini?</h2>
+  <h1><a id="product" href="https://jetkvm.com/jetkvm-mini" target="_blank" rel="noopener" title="the JetKVM Mini, on jetkvm.com">JetKVM Mini</a> emulator</h1>
+  <h2>Pick your model</h2>
   <div class="cards">
     <button class="card" data-board="ethernet"><b>JetKVM Mini</b><span>Ethernet. On the network as soon as it boots.</span></button>
     <button class="card" data-board="wifi"><b>JetKVM Mini W</b><span>Wi-Fi. Set it up first from a phone over Bluetooth, played by this page.</span></button>
   </div>
   <p>Runs the latest official firmware.</p>
   <p class="start-fw"><button id="start-fw">Firmware...</button> for other releases or your own image</p>
-  <p id="disclaimer">This is an independent project, not affiliated with, endorsed by or supported by JetKVM. JetKVM, JetKVM Mini, their names, logos, hardware and firmware are the intellectual property of JetKVM, which keeps all rights to them. The firmware is not distributed here: the page downloads the official images from JetKVM's update server.</p>
+  <hr class="start-sep">
+  <div id="about">
+    <p>The emulator is <b>QEMU compiled to WebAssembly</b>, and it runs entirely in this browser tab,
+       with no server.<br>
+       It runs the official firmware, unmodified, on an emulated device.</p>
+    <p class="warn">The emulation is slower than the real hardware and than QEMU running natively. Expect a
+       slower boot, a lower frame rate and some audio gaps, especially on a slow machine. <b class="try">Use it to try the
+       product, not judge its performance.</b></p>
+  </div>
+  <p id="disclaimer">This is an independent project, not affiliated with, endorsed by or supported by JetKVM. JetKVM, JetKVM Mini, their names, logos, hardware and firmware are the intellectual property of JetKVM, which keeps all rights to them.</p>
 </div>
 <div id="fwpage" hidden></div>
 <script type="module">
