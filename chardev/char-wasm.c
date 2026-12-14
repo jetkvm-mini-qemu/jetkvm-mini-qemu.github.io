@@ -22,20 +22,21 @@ typedef struct WasmChardev {
 #define TYPE_CHARDEV_WASM "chardev-wasm"
 OBJECT_DECLARE_SIMPLE_TYPE(WasmChardev, CHARDEV_WASM)
 
-static bool wasm_chr_receive(void *opaque, const uint8_t *buf, size_t len)
+/*
+ * Give the frontend what it has room for (a UART takes up to its 128-byte
+ * FIFO): the port offers the rest again later.
+ */
+static size_t wasm_chr_receive(void *opaque, const uint8_t *buf, size_t len)
 {
     Chardev *chr = opaque;
     int n = qemu_chr_be_can_write(chr);
 
     if (n <= 0) {
-        return false;
+        return 0;
     }
-    /* the port delivers again from where this stopped if n < len */
-    if ((size_t)n < len) {
-        return false;
-    }
+    len = MIN(len, (size_t)n);
     qemu_chr_be_write(chr, buf, len);
-    return true;
+    return len;
 }
 
 static int wasm_chr_write(Chardev *chr, const uint8_t *buf, int len)

@@ -171,14 +171,15 @@ static bool wasm_port_poll_one(WasmPort *port)
             }
             port->frame = g_realloc(port->frame, MAX(len, 1));
             ring_peek(r, 4, port->frame, len);
-            if (!port->receive(port->opaque, port->frame, len)) {
+            if (port->receive(port->opaque, port->frame, len) != len) {
                 break;
             }
             qatomic_store_release(&r->tail, r->tail + 4 + len);
         } else {
             len = MIN(used, sizeof(buf));
             ring_peek(r, 0, buf, len);
-            if (!port->receive(port->opaque, buf, len)) {
+            len = MIN(port->receive(port->opaque, buf, len), len);
+            if (!len) {
                 break;
             }
             qatomic_store_release(&r->tail, r->tail + len);

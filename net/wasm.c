@@ -30,15 +30,15 @@ static ssize_t net_wasm_receive(NetClientState *nc, const uint8_t *buf,
     return size;
 }
 
-static bool net_wasm_from_page(void *opaque, const uint8_t *buf, size_t len)
+static size_t net_wasm_from_page(void *opaque, const uint8_t *buf, size_t len)
 {
     NetWasmState *s = opaque;
 
     if (!qemu_can_receive_packet(s->nc.peer)) {
-        return false;
+        return 0;
     }
     qemu_send_packet(&s->nc, buf, len);
-    return true;
+    return len;
 }
 
 static void net_wasm_cleanup(NetClientState *nc)

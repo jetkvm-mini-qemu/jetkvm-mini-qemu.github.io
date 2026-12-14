@@ -12,10 +12,12 @@ typedef struct WasmPort WasmPort;
 
 /*
  * Called from the main loop with what the page sent: a run of bytes, or
- * one whole frame for a framed port. Returns false to keep the data
- * queued and be called again later (the consumer cannot take it now).
+ * one whole frame for a framed port. Returns how much it took: for a byte
+ * stream, the first bytes (what the consumer has room for), the rest is
+ * offered again later; a frame is taken whole (len) or not at all (0).
  */
-typedef bool (*WasmPortReceive)(void *opaque, const uint8_t *buf, size_t len);
+typedef size_t (*WasmPortReceive)(void *opaque, const uint8_t *buf,
+                                  size_t len);
 
 /*
  * A port named @name: the page finds it in the table returned by
