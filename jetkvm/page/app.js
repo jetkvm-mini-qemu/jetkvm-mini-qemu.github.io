@@ -215,12 +215,7 @@ async function start() {
     '-chardev', 'wasm,id=panel', '-global', 'st7789.chardev=panel',
     '-nic', 'wasm,port=eth',
     '-global', `tc358743.fps=${params.get('fps') || 30}`];
-  // The test sound costs the emulated device 8000 USB packets a second: too
-  // much for a phone, where it keeps the firmware from booting. Off there
-  // unless ?beep=1; ?beep=0 turns it off anywhere.
-  const mobile = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent);
-  if (params.get('beep') === '0' || (mobile && params.get('beep') !== '1'))
-    args.push('-global', 'driver=esp32p4.usb_otg,property=beep,value=off');
+  if (params.get('beep') === '0') args.push('-global', 'driver=esp32p4.usb_otg,property=beep,value=off');
   if (board === 'wifi') args.push('-chardev', 'wasm,id=air', '-global', 'driver=esp32c5.hosted,property=ble-chardev,value=air');
   note('qemu-system-riscv32 ' + args.join(' '));
   const M = await createQemu({
