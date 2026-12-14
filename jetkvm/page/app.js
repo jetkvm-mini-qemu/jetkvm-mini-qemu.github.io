@@ -235,6 +235,7 @@ async function start() {
   status('booting');
   const ports = new WasmPorts(M);
   let panel = null, serial = null, eth = null, phone = null;
+  const serialDec = new TextDecoder();   // one decoder: characters split between reads
   const tick = () => {
     const p = ports.refresh();
     if (!serial && p.get('serial')) serial = p.get('serial');
@@ -254,7 +255,7 @@ async function start() {
       };
     }
     if (!phone && board === 'wifi' && p.get('air') && typeof Phone === 'function') phone = new Phone(p.get('air'), $('#phone'));
-    if (serial) { const b = serial.read(); if (b) serialText(new TextDecoder().decode(b)); }
+    if (serial) { const b = serial.read(); if (b) serialText(serialDec.decode(b, { stream: true })); }
     panel?.poll();
     if (eth) for (const f of eth.read()) JetKVM.net.input(f);
     phone?.poll();
