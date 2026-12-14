@@ -79,6 +79,13 @@ typedef enum {
     ESP_WDT_RESET_SYS = 3,
 } ESPWdtStageConf;
 
+typedef enum {
+    ESP_WDT_CHECK_NONE,     /* no stage waiting to act */
+    ESP_WDT_CHECK_PROBE,    /* waiting for every vCPU to run once */
+    ESP_WDT_CHECK_GRACE,    /* the software can still feed */
+    ESP_WDT_CHECK_CONFIRM,  /* end of a grace step: do the vCPUs run? */
+} ESPWdtCheck;
+
 
 typedef struct ESPVirtualCounter {
     QEMUTimer timer;
@@ -116,6 +123,21 @@ typedef struct ESPWdtState {
     ESPVirtualCounter counter;
     qemu_irq reset_irq;
     qemu_irq interrupt_irq;
+
+    /*
+     * Host stall check, done before a stage acts (see esp_wdt_cb()): every
+     * vCPU must be seen running, then the software gets a grace period of
+     * healthy time.  Re-arming or stopping the counter cancels it.
+     */
+    ESPWdtCheck check;
+    bool probing;             /* a round of probes is out */
+    uint32_t probes_pending;  /* atomic, decremented by the vCPUs */
+    int64_t probe_start_ns;
+    int64_t step_due_ns;      /* when the current grace step should end */
+    int64_t step_late_ns;     /* how late it ended */
+    int64_t healthy_ns;       /* grace period counted so far */
+    QEMUBH *probe_bh;
+    QEMUTimer grace_timer;
 } ESPWdtState;
 
 

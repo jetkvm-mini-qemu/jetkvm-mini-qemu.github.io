@@ -206,6 +206,7 @@ ESP32-P4 machine (`hw/riscv/esp32p4.c`, `-machine esp32p4,board=ethernet|wifi`):
 | ESP32-C5 (ESP-Hosted-MCU 2.12 over SDIO) | `hw/net/esp32c5_hosted.c` | RPCs answered, simulated APs, station frames to `-nic`, BLE controller (HCI for NimBLE) |
 | PIE SIMD (26 instructions) | `target/riscv/tcg/esp_pie.c` | 128-bit ld/st, MAC into the 40-bit XACC, FreeRTOS save/restore; lazily enabled through EXT_ILL as on the chip |
 | eFuse | `hw/nvram/esp32p4_efuse.c` | factory MAC property |
+| Timer group watchdogs (MWDT) | `hw/timer/esp_timg.c` | a stage acts only after 5 s of healthy host time (each vCPU probed every 10 ms): a busy or slow host does not trip the interrupt WDT; real hangs are caught 5 s late |
 
 Board pins: panel on GPSPI2 (MOSI 3, SCLK 13, RST 21, CS 22, backlight 4,
 D/C 20 on Ethernet, 14 on Wi-Fi); buttons active low: SW3 GPIO23 (Ethernet)

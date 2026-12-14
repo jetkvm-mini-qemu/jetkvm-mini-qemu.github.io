@@ -19,6 +19,8 @@
 #include "hw/core/registerfields.h"
 #include "hw/core/boards.h"
 #include "hw/timer/esp_timg.h"
+#include "hw/core/cpu.h"
+#include "qemu/main-loop.h"
 
 #define TIMG_DEBUG      0
 #define TIMG_WARNING    0
@@ -173,11 +175,116 @@ static inline bool esp_wdt_enabled(ESPWdtState* wdt)
 }
 
 
+/*
+ * The watchdog counts QEMU_CLOCK_VIRTUAL, that is host time.  On a busy host
+ * (a browser tab on a slow machine, or competing with other tabs) a vCPU
+ * thread, or the main loop that delivers the tick interrupts, can go without
+ * running for longer than a timeout of a few hundred milliseconds, and an
+ * overloaded guest runs its interrupt handlers far slower than the chip.
+ * The software cannot feed the watchdog then, through no fault of its own:
+ * ESP-IDF's interrupt watchdog (TIMG1, 300 ms, fed only once both cores took
+ * a tick) panics, or resets the chip, while the firmware is not stuck.
+ *
+ * Real cores never stop, so before a stage acts, the software gets a grace
+ * period counted in healthy time only: every ESP_WDT_STEP_NS, each vCPU runs
+ * a probe; a step counts if its timer fired on time and every vCPU ran its
+ * probe within a step.  The stage acts once ESP_WDT_GRACE_NS of healthy time
+ * went by without a feed.  A vCPU really stuck with its interrupts disabled
+ * still runs probes, so a real hang is caught about ESP_WDT_GRACE_NS late.
+ */
+#define ESP_WDT_STEP_NS     (10 * SCALE_MS)
+#define ESP_WDT_GRACE_NS    (5 * NANOSECONDS_PER_SECOND)
+
+static void esp_wdt_expire(ESPWdtState *wdt);
+
+static void esp_wdt_check_cancel(ESPWdtState *wdt)
+{
+    /* A round of probes still out completes harmlessly */
+    wdt->check = ESP_WDT_CHECK_NONE;
+    timer_del(&wdt->grace_timer);
+}
+
+static void esp_wdt_probe(CPUState *cpu, run_on_cpu_data data)
+{
+    ESPWdtState *wdt = data.host_ptr;
+
+    if (qatomic_fetch_dec(&wdt->probes_pending) == 1) {
+        qemu_bh_schedule(wdt->probe_bh);
+    }
+}
+
+static void esp_wdt_send_probes(ESPWdtState *wdt)
+{
+    CPUState *cpu;
+    uint32_t count = 0;
+
+    if (wdt->probing) {
+        /* The round already out stands for this one */
+        return;
+    }
+    CPU_FOREACH(cpu) {
+        count++;
+    }
+    wdt->probing = true;
+    wdt->probe_start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    qatomic_set(&wdt->probes_pending, count);
+    CPU_FOREACH(cpu) {
+        async_run_on_cpu(cpu, esp_wdt_probe, RUN_ON_CPU_HOST_PTR(wdt));
+    }
+}
+
+static void esp_wdt_next_step(ESPWdtState *wdt, int64_t now)
+{
+    wdt->check = ESP_WDT_CHECK_GRACE;
+    wdt->step_due_ns = now + ESP_WDT_STEP_NS;
+    timer_mod(&wdt->grace_timer, wdt->step_due_ns);
+}
+
+/* Main loop, once every vCPU ran its probe */
+static void esp_wdt_probes_done(void *opaque)
+{
+    ESPWdtState *wdt = opaque;
+    const int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    const int64_t latency = now - wdt->probe_start_ns;
+
+    wdt->probing = false;
+    switch (wdt->check) {
+    case ESP_WDT_CHECK_PROBE:
+        /* Every vCPU runs: start counting the grace period */
+        wdt->healthy_ns = 0;
+        esp_wdt_next_step(wdt, now);
+        break;
+    case ESP_WDT_CHECK_CONFIRM:
+        if (wdt->step_late_ns < ESP_WDT_STEP_NS && latency < ESP_WDT_STEP_NS) {
+            wdt->healthy_ns += ESP_WDT_STEP_NS;
+        }
+        if (wdt->healthy_ns >= ESP_WDT_GRACE_NS) {
+            wdt->check = ESP_WDT_CHECK_NONE;
+            esp_wdt_expire(wdt);
+        } else {
+            esp_wdt_next_step(wdt, now);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void esp_wdt_grace_step(void *opaque)
+{
+    ESPWdtState *wdt = opaque;
+
+    if (wdt->check == ESP_WDT_CHECK_GRACE) {
+        wdt->step_late_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
+                            wdt->step_due_ns;
+        wdt->check = ESP_WDT_CHECK_CONFIRM;
+        esp_wdt_send_probes(wdt);
+    }
+}
+
 static void esp_wdt_cb(void* opaque)
 {
     ESPWdtState* wdt = (ESPWdtState*) opaque;
-    const int cur_stage = wdt->current_stage;
-    ESPWdtStageConf conf = wdt->stage_conf[cur_stage];
 
     /* Retrieve the `wdt_disable` property */
     ESPTimgState* state = container_of(opaque, ESPTimgState, wdt);
@@ -185,6 +292,20 @@ static void esp_wdt_cb(void* opaque)
     if (state->wdt_disable) {
         return;
     }
+
+    if (wdt->stage_conf[wdt->current_stage] == ESP_WDT_OFF) {
+        esp_wdt_expire(wdt);
+    } else if (wdt->check == ESP_WDT_CHECK_NONE) {
+        wdt->check = ESP_WDT_CHECK_PROBE;
+        esp_wdt_send_probes(wdt);
+    }
+}
+
+/* The current stage's timeout elapsed: act and move to the next stage */
+static void esp_wdt_expire(ESPWdtState *wdt)
+{
+    const int cur_stage = wdt->current_stage;
+    ESPWdtStageConf conf = wdt->stage_conf[cur_stage];
 
     /*
      * Advance/schedule the next stage before raising IRQs. qemu_irq_raise() may
@@ -242,6 +363,7 @@ static void esp_wdt_update_stage(ESPWdtState* wdt, int index, uint32_t value, bo
 
     /* If the updated stage is the current one and the watchdog is enabled, reprogram the timer */
     if (esp_wdt_enabled(wdt) && wdt->current_stage == index && verify) {
+        esp_wdt_check_cancel(wdt);
         /* Update the counter of the running timer, so that we can adjust the alarm */
         int64_t counter_value = esp_virtual_counter_update(&wdt->counter);
         int64_t diff = (int64_t) value - counter_value;
@@ -261,6 +383,7 @@ static void esp_wdt_update_stage(ESPWdtState* wdt, int index, uint32_t value, bo
 static void esp_wdt_feed(ESPWdtState* wdt)
 {
     if (esp_wdt_enabled(wdt)) {
+        esp_wdt_check_cancel(wdt);
         wdt->current_stage = 0;
         esp_virtual_counter_alarm_in_ticks(&wdt->counter, wdt->stage[0]);
     }
@@ -303,6 +426,7 @@ static void esp_wdt_update_config(ESPWdtState* wdt, uint32_t value)
 
     /* Check if the enabled bit changed */
     if (enabled_changed) {
+        esp_wdt_check_cancel(wdt);
         if (enabled) {
             wdt->config0 |= R_TIMG_WDTCONFIG0_EN_MASK;
             /* Timer has just been (re-)enabled, schedule the timer */
@@ -779,6 +903,7 @@ static void esp_timg_reset_hold(Object *obj, ResetType type)
     ESPTimgState *s = ESP_TIMG(obj);
 
     /* Reset watchdog */
+    esp_wdt_check_cancel(&s->wdt);
     esp_virtual_counter_reset(&s->wdt.counter);
     s->wdt.config0 = 0;
     s->wdt.wkey = ESP_WDT_DEFAULT_WKEY;
@@ -838,6 +963,8 @@ static void esp_timg_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(sbd), &s->wdt.reset_irq, ESP_WDT_IRQ_RESET, 1);
     qdev_init_gpio_out_named(DEVICE(sbd), &s->wdt.interrupt_irq, ESP_WDT_IRQ_INTERRUPT, 1);
     timer_init_ns(esp_virtual_counter_get_timer(&s->wdt.counter), QEMU_CLOCK_VIRTUAL, esp_wdt_cb, &s->wdt);
+    timer_init_ns(&s->wdt.grace_timer, QEMU_CLOCK_VIRTUAL, esp_wdt_grace_step, &s->wdt);
+    s->wdt.probe_bh = qemu_bh_new(esp_wdt_probes_done, &s->wdt);
 
     /* Timer T0 initialization */
     qdev_init_gpio_out_named(DEVICE(sbd), &s->t0.interrupt_irq, ESP_T0_IRQ_INTERRUPT, 1);
