@@ -11,6 +11,8 @@
   body { display: grid; grid-template-columns: minmax(0, 1fr) 520px; grid-template-rows: auto minmax(0, 1fr); height: 100vh; }
   header { grid-column: 1 / 3; display: flex; gap: 16px; align-items: baseline; padding: 8px 14px; border-bottom: 1px solid var(--line); }
   header h1 { font-size: 16px; margin: 0; }
+  #home { color: inherit; text-decoration: none; }
+  #home:hover { text-decoration: underline; }
   #status { color: #34d399; }
   header .dim { color: var(--dim); margin-left: auto; font-size: 12px; }
   #gh { color: var(--dim); display: flex; align-self: center; }
@@ -98,7 +100,7 @@
 </head>
 <body>
 <header>
-  <h1>JetKVM Mini on QEMU</h1>
+  <h1><a id="home" href="./" title="back to the start: choose the board and the firmware">JetKVM Mini on QEMU</a></h1>
   <span id="board"></span>
   <span id="status">starting...</span>
   <span class="dim">QEMU 11.2 (%BACKEND%) in WebAssembly, firmware <span id="fw-label">...</span></span>
