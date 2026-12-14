@@ -1,4 +1,4 @@
-# Web based emulator for JetKVM Mini
+# Web based emulator for [JetKVM Mini](https://jetkvm.com/jetkvm-mini)
 
 **Try it: https://jetkvm-mini-qemu.github.io/**
 

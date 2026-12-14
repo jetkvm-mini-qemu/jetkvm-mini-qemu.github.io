@@ -34,6 +34,8 @@
   #start #disclaimer { max-width: 640px; text-align: center; font-size: 12px; line-height: 1.5; margin-top: 12px; }
   #about { max-width: 640px; text-align: center; display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
   #about h1 { margin: 0; font-size: 30px; }
+  #product { color: inherit; text-decoration: underline; text-decoration-color: #475569; text-underline-offset: 4px; }
+  #product:hover { text-decoration-color: currentColor; }
   #about p { line-height: 1.5; }
   #about b { color: var(--fg); font-weight: 600; }
   #about .warn { color: #fbbf24; background: #1f1a0b; border: 1px solid #4d3b0b; border-radius: 10px; padding: 10px 14px; }
@@ -143,7 +145,7 @@
 </aside>
 <div id="start">
   <div id="about">
-    <h1>JetKVM Mini emulator</h1>
+    <h1><a id="product" href="https://jetkvm.com/jetkvm-mini" target="_blank" rel="noopener" title="the JetKVM Mini, on jetkvm.com">JetKVM Mini</a> emulator</h1>
     <p>This page runs the official firmware, unmodified, on an emulated device: its ESP32-P4 chip, display,
        buttons, HDMI capture, USB and network. The emulator is <b>QEMU compiled to WebAssembly</b>, and it
        runs entirely in this browser tab, with no server.</p>
