@@ -253,7 +253,9 @@ keyboard LED reports.
 - `firmware.js`: release list from the GitHub API (10 min cache, 0.5.25 if
   GitHub does not answer), images from `update.jetkvm.com` (CORS), Cache
   Storage, uploads in IndexedDB (`?fw=upload`). URL: `?board=`, `?fw=`,
-  `?beep=0`, `?fps=N`, `?debug`.
+  `?beep=0` (no test sound; the default on mobile browsers, where its
+  8000 USB packets a second keep the firmware from booting; `?beep=1` turns
+  it on there), `?fps=N`, `?debug`.
 - `phone.js`: the Bluetooth setup phone.
 
 Emscripten pitfalls met: an indirect call through a pointer of another type
