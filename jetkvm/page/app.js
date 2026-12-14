@@ -24,6 +24,7 @@ function logLine(text, cls = '') {
 }
 const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
 let lastSerial = performance.now();
+let inBootloader = true;               // the ROM and the 2nd stage bootloader run
 function serialText(s) {
   lastSerial = performance.now();
   out.partial += s.replace(ansi, '').replace(/\r/g, '');
@@ -31,6 +32,8 @@ function serialText(s) {
   while ((i = out.partial.indexOf('\n')) >= 0) {
     const line = out.partial.slice(0, i);
     out.partial = out.partial.slice(i + 1);
+    if (line.startsWith('ESP-ROM:')) inBootloader = true;
+    else if (/^I \(\d+\) cpu_start: /.test(line)) inBootloader = false;
     logLine(line, /^E \(/.test(line) ? 'err' : /^W \(/.test(line) ? 'warn' : '');
   }
 }
@@ -255,12 +258,20 @@ async function start() {
   setInterval(tick, 4);
   // Rarely (a few boots in a hundred, in the browser only, not understood
   // yet) the bootloader stops while it checks the app image, with no more
-  // output. The firmware prints every 2 s once it runs: a silent console
-  // before the device is on the network means that, so start again.
+  // output: a bootloader silent for 30 s means that, so start again. Only
+  // the bootloader is watched: the app can stay silent longer on a slow
+  // device (on a phone, its first NVS setup takes more than 15 s), and it
+  // has its own watchdogs. Only the time this page runs on schedule counts:
+  // when the browser starves it (a slow phone), nobody drains the serial
+  // port and the emulated chip waits on it, silent but not stuck.
   lastSerial = performance.now();
+  let lastTick = performance.now(), silent = 0;
   const watchdog = setInterval(() => {
     if (JetKVM.net?.leased) { clearInterval(watchdog); delete sessionStorage.bootRetries; return; }
-    if (performance.now() - lastSerial < 15000) return;
+    const now = performance.now(), dt = now - lastTick;
+    lastTick = now;
+    silent = !inBootloader || now - lastSerial < dt ? 0 : silent + (dt < 2000 ? dt : 0);
+    if (silent < 30000) return;
     clearInterval(watchdog);
     const n = +(sessionStorage.bootRetries || 0);
     if (n >= 2) { status('error: the emulated device stopped while booting (reload to try again)'); return; }

@@ -247,7 +247,9 @@ keyboard LED reports.
 - `app.js`: start screen (board choice), QEMU arguments, UI frame (the shim
   makes the frame think it is at its site's root; full navigations that
   leave the page's folder are brought back under `dev/`), boot watchdog
-  (console silent 15 s before DHCP: restart, twice at most).
+  (bootloader silent for 30 s of the page's own running time: restart,
+  twice at most; the app is not watched, on a phone its first NVS setup
+  is silent for more than 15 s).
 - `firmware.js`: release list from the GitHub API (10 min cache, 0.5.25 if
   GitHub does not answer), images from `update.jetkvm.com` (CORS), Cache
   Storage, uploads in IndexedDB (`?fw=upload`). URL: `?board=`, `?fw=`,
