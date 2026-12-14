@@ -99,6 +99,23 @@
   #serial-in { margin: 6px 8px 8px; background: #020617; color: var(--fg); border: 1px solid var(--line); padding: 4px 6px;
                font: 12px ui-monospace, monospace; }
   /*PHONE_CSS*/
+  /* Narrow screens (phones): one column that scrolls: the header wraps, the
+     device's UI takes the screen's height, then the device and the console */
+  @media (max-width: 900px) {
+    html, body { height: auto; }
+    body { display: block; min-height: 100vh; }
+    header { flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; }
+    header .dim { margin-left: 0; flex-basis: 100%; order: 1; }
+    main { height: calc(100dvh - 16px); min-height: 480px; }
+    #wait-row { flex-direction: column; align-items: stretch; }
+    #wait-row .btns { gap: 40px; }
+    #right { border-left: 0; border-top: 1px solid var(--line); }
+    #outbox { height: 60vh; flex: none; }
+    body.choosing main, body.choosing #right { display: none; }
+    #start { position: static; }
+    #start h2 { font-size: 22px; }
+    #about h1 { font-size: 26px; }
+  }
 </style>
 </head>
 <body>
