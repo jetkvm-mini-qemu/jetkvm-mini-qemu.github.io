@@ -22,7 +22,9 @@
  * soft two-note chime (E5, C5) every two seconds. A packet the device has
  * not armed for in time waits (up to 200 ms) and is caught up a frame at a
  * time; beyond that the sound is delayed, never skipped, so that a slow
- * host (QEMU in a browser) does not cut the waveform.
+ * host (QEMU in a browser) does not cut the waveform. The tick never runs
+ * in the past: on a host too slow for a tick per microframe, the missed
+ * microframes join the backlog and the main loop keeps running.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -925,7 +927,11 @@ static void spk_tick(void *opaque)
     if (!k->streaming || s->hstate != HOST_RUNNING) {
         return;
     }
-    k->backlog += SPK_FRAMES_UFRAME;
+    /* Microframes since this tick was due: their frames are due too */
+    int64_t start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t missed = MAX(start - k->next_ns, 0) / SPK_UFRAME_NS;
+    k->backlog = MIN(k->backlog + (missed + 1) * SPK_FRAMES_UFRAME,
+                     (int64_t)SPK_MAX_BACKLOG * 2);
     if (k->backlog > SPK_MAX_BACKLOG) {
         /* too late: delay the sound rather than skip it (no click) */
         k->dropped += k->backlog - SPK_MAX_BACKLOG;
@@ -947,13 +953,18 @@ static void spk_tick(void *opaque)
         k->backlog -= n;
         k->delivered += n;
     }
-    /* Keep the microframe grid; after a long stall (the host side paused),
-     * restart it from now rather than replaying every missed microframe. */
-    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    k->next_ns += SPK_UFRAME_NS;
-    if (k->next_ns < now - 200 * 1000 * 1000) {
-        k->next_ns = now + SPK_UFRAME_NS;
-    }
+    /*
+     * The next microframe of the grid, never in the past: a timer re-armed
+     * in the past runs again at once, in the same pass of the main loop.
+     * On a slow host (QEMU in a phone's browser), where a tick takes longer
+     * than a microframe, the main loop then never got out of its timers: no
+     * I/O, no wasm port polling, the boot hung once the stream started.
+     * Missed microframes are counted at the next tick (above), and the main
+     * loop gets at least as long as the tick took before the next one.
+     */
+    int64_t end = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    k->next_ns += (missed + 1) * SPK_UFRAME_NS;
+    k->next_ns = MAX(k->next_ns, end + MAX(end - start, (int64_t)1000));
     timer_mod(s->spk_timer, k->next_ns);
 }
 

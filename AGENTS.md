@@ -207,7 +207,7 @@ ESP32-P4 machine (`hw/riscv/esp32p4.c`, `-machine esp32p4,board=ethernet|wifi`):
 | H.264 core + DMA (`0x50084000`, `0x500A7000`, irq 126) | `hw/misc/esp32p4_h264.c` | lossless baseline encoder: Intra16x16 without residual or I_PCM, QP 0, P-frame skips; keeps the decoder's reconstruction when the 512 KB buffer is short |
 | GDMA, AXI-GDMA | `hw/dma/esp_gdma.c`, `esp32p4_axi_gdma.c` | channel lookup by peripheral; full 32-bit P4 descriptor addresses (these two bugs froze AES-GCM) |
 | Ethernet GMAC + IP101GRI PHY | `hw/net/esp32p4_emac.c` | enhanced descriptors; replaces open_eth; `-nic` selects it |
-| USB OTG (DWC2 4.00a) device mode + built-in host | `hw/usb/esp32p4_usb_otg.c` | enumerates like a PC: HID keyboard/abs mouse/mouse, UAC2 speaker fed a chime every 2 s (one packet per 125 us microframe; late audio is delayed, never skipped) |
+| USB OTG (DWC2 4.00a) device mode + built-in host | `hw/usb/esp32p4_usb_otg.c` | enumerates like a PC: HID keyboard/abs mouse/mouse, UAC2 speaker fed a chime every 2 s (one packet per 125 us microframe; late audio is delayed, never skipped; the tick never runs in the past, so a host slower than a tick per microframe still boots) |
 | SD/MMC host (DW MSHC + IDMAC), 2 slots | `hw/sd/esp32p4_sdmmc.c` | slot 1 holds the C5 on the Wi-Fi board |
 | ESP32-C5 (ESP-Hosted-MCU 2.12 over SDIO) | `hw/net/esp32c5_hosted.c` | RPCs answered, simulated APs, station frames to `-nic`, BLE controller (HCI for NimBLE) |
 | PIE SIMD (26 instructions) | `target/riscv/tcg/esp_pie.c` | 128-bit ld/st, MAC into the 40-bit XACC, FreeRTOS save/restore; lazily enabled through EXT_ILL as on the chip |
