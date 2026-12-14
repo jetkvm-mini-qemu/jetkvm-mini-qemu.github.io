@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +46,26 @@ css = os.path.join(page, "phone.css")
 html = html.replace("/*PHONE_CSS*/", open(css).read() if os.path.exists(css) else "")
 backend = {"wasm64": "TCG wasm64 backend", "tci": "TCI"}.get(os.environ.get("BACKEND", "wasm64"), "TCG wasm64 backend")
 html = html.replace("%BACKEND%", backend)
+
+
+def git(*args):
+    """Run git in the repository (owned by another user in the container)."""
+    return subprocess.run(["git", "-c", "safe.directory=*", "-C", here, *args],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+# the commit the page and QEMU were built from, next to the GitHub link
+REPO = "https://github.com/jetkvm-mini-qemu/jetkvm-mini-qemu.github.io"
+try:
+    full = git("rev-parse", "HEAD")
+    dirty = git("status", "--porcelain", "--untracked-files=no") != ""
+    label = full[:12] + ("-dirty" if dirty else "")
+    title = "the emulator's commit" + (", with uncommitted changes" if dirty else "")
+    commit = (f'<a id="commit" href="{REPO}/commit/{full}" target="_blank" '
+              f'rel="noopener" title="{title}">{label}</a>')
+except (OSError, subprocess.CalledProcessError):
+    commit = '<span id="commit" title="built outside a git checkout">unknown</span>'
+html = html.replace("<!--COMMIT-->", commit)
 open(os.path.join(out, "index.html"), "w").write(html)
 shutil.copy(os.path.join(page, "sw.js"), out)
 for ext in ("js", "wasm"):
