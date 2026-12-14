@@ -26,6 +26,11 @@ export CXXFLAGS="$CFLAGS"
 export LDFLAGS="-sWASM_BIGINT -sASYNCIFY=1 -sMEMORY64=1 -L$prefix/lib"
 jobs=$(nproc)
 
+# Third-party code: compile it without warnings (EMCC_CFLAGS goes on every
+# emcc command line). Only the builds: configure and meson setup detect
+# features with test programs that must fail on warnings made errors.
+quiet() { EMCC_CFLAGS="-w${EMCC_CFLAGS:+ $EMCC_CFLAGS}" "$@"; }
+
 if [ ! -x "$work/venv/bin/meson" ]; then
     python3 -m venv "$work/venv"
     "$work/venv/bin/pip" -q install meson==$MESON_VERSION tomli
@@ -69,7 +74,7 @@ EOT
 if ! done_mark zlib; then
     fetch https://zlib.net/fossils/zlib-$ZLIB_VERSION.tar.gz "$work/zlib"
     (cd "$work/zlib" && emconfigure ./configure --prefix="$prefix" --static &&
-     emmake make install -j"$jobs")
+     quiet emmake make install -j"$jobs")
     mark zlib
 fi
 
@@ -81,7 +86,7 @@ if ! done_mark libffi; then
         --disable-shared --disable-dependency-tracking \
         --disable-builddir --disable-multi-os-directory \
         --disable-raw-api --disable-docs &&
-     emmake make install SUBDIRS='include' -j"$jobs")
+     quiet emmake make install SUBDIRS='include' -j"$jobs")
     mark libffi
 fi
 
@@ -92,7 +97,7 @@ if ! done_mark pixman; then
      "$meson" setup _build --prefix="$prefix" --cross-file="$work/pixman.cross" \
         --default-library=static --buildtype=release \
         -Dtests=disabled -Ddemos=disabled -Dgtk=disabled -Dlibpng=disabled &&
-     "$meson" install -C _build)
+     quiet "$meson" install -C _build)
     mark pixman
 fi
 
@@ -102,7 +107,7 @@ if ! done_mark glib; then
         'int res_query(const char *name, int class, int type,' \
         '              unsigned char *dest, int len)' \
         '{ h_errno = HOST_NOT_FOUND; return -1; }' > "$work/res_query.c"
-    emcc $CFLAGS -c "$work/res_query.c" -fPIC -o "$work/libresolv.o"
+    quiet emcc $CFLAGS -c "$work/res_query.c" -fPIC -o "$work/libresolv.o"
     emar rcs "$prefix/lib/libresolv.a" "$work/libresolv.o"
     fetch https://download.gnome.org/sources/glib/$GLIB_MINOR_VERSION/glib-$GLIB_VERSION.tar.xz "$work/glib"
     cross "-Wno-incompatible-function-pointer-types" > "$work/glib.cross"
@@ -116,8 +121,8 @@ if ! done_mark glib; then
      # meson setup does not detect
      sed -i -E "/#define HAVE_POSIX_SPAWN 1/d; /#define HAVE_PTHREAD_GETNAME_NP 1/d" _build/config.h &&
      # parallel links can race on emcc's symbol list cache: retry serially
-     { "$meson" compile -C _build || "$meson" compile -C _build -j 1; } &&
-     "$meson" install -C _build)
+     { quiet "$meson" compile -C _build || quiet "$meson" compile -C _build -j 1; } &&
+     quiet "$meson" install -C _build)
     mark glib
 fi
 
@@ -127,7 +132,7 @@ if ! done_mark libgpg-error; then
      CC_FOR_BUILD=cc emconfigure ./configure --host=wasm64-unknown-emscripten \
         --prefix="$prefix" --enable-static --disable-shared --disable-nls \
         --disable-doc --disable-tests --disable-languages --disable-threads &&
-     emmake make -j"$jobs" install)
+     quiet emmake make -j"$jobs" install)
     mark libgpg-error
 fi
 
@@ -141,10 +146,10 @@ if ! done_mark libgcrypt; then
         --prefix="$prefix" --enable-static --disable-shared --disable-asm \
         --disable-doc --disable-jent-support --disable-padlock-support \
         --with-libgpg-error-prefix="$prefix" &&
-     emmake make -j"$jobs" -C cipher && emmake make -j"$jobs" -C random &&
-     emmake make -j"$jobs" -C mpi && emmake make -j"$jobs" -C compat &&
-     emmake make -j"$jobs" -C src libgcrypt.la &&
-     emmake make -C src install-libLTLIBRARIES install-nodist_includeHEADERS \
+     quiet emmake make -j"$jobs" -C cipher && quiet emmake make -j"$jobs" -C random &&
+     quiet emmake make -j"$jobs" -C mpi && quiet emmake make -j"$jobs" -C compat &&
+     quiet emmake make -j"$jobs" -C src libgcrypt.la &&
+     quiet emmake make -C src install-libLTLIBRARIES install-nodist_includeHEADERS \
         install-pkgconfigDATA install-binSCRIPTS)
     mark libgcrypt
 fi
