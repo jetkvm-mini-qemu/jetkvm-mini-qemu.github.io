@@ -697,10 +697,19 @@ function installRtcShim(win, page) {
       if (dc && dc.readyState === 'open') dc._message(ppid, data);
     }
     _sctpSend(sid, ppid, data, unordered) { this.assoc?.sendMsg(sid, ppid, data, unordered); }
-    async _rtp(d) {
+    // Each packet is decrypted as it comes, but handed on in the order it
+    // came: WebCrypto may finish its operations in another order (Firefox
+    // does, about one in ten), which would reorder the audio frames and
+    // break the video until its next key frame.
+    _rtp(d) {
       if (!this.srtp) return;
-      let r;
-      try { r = await this.srtp.decrypt(d); } catch { return; }
+      const r = this.srtp.decrypt(d).catch(() => null);
+      this.rtpChain = (this.rtpChain || Promise.resolve()).then(async () => {
+        const p = await r;
+        if (p && !this.closed) this._rtpPlain(d, p);
+      }).catch((e) => rtcLog('RTP: ' + e.message));
+    }
+    _rtpPlain(d, r) {
       this.stats.packets++; this.stats.bytes += d.length;
       if (r.pt === this.videoPt) {
         if (!this.video) {
