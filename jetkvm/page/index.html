@@ -43,6 +43,9 @@
   #about .warn { color: #fbbf24; background: #1f1a0b; border: 1px solid #4d3b0b; border-radius: 10px; padding: 10px 14px; }
   #start-fw { background: #334155; color: #fff; border: 0; border-radius: 8px; padding: 6px 14px; font: 600 13px system-ui, sans-serif; cursor: pointer; margin-right: 6px; }
   #start .start-fw { margin-top: -14px; }
+  /* centred when it fits, from the top (scrolling) when it does not */
+  #start > :first-child { margin-top: auto; }
+  #start > :last-child { margin-bottom: auto; }
   #start .start-sep { width: min(640px, 100%); border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   #fwpage { position: fixed; inset: 0; z-index: 10; background: #020617c0; display: flex; align-items: center; justify-content: center; padding: 24px; }
   #fwpage[hidden] { display: none; }
