@@ -36,7 +36,7 @@
  *    A connection is reported encrypted at once (Encryption Change, no SMP
  *    pairing): the air between QEMU and the phone needs no protection, and
  *    the services that require an encrypted link then work.
- *    qemu/net/ble_phone.py in the JetKVM tree is such a central.
+ *    jetkvm/page/phone.js (the web page's setup phone) is such a central.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */

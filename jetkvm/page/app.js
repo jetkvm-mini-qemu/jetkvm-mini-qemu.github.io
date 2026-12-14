@@ -1,8 +1,8 @@
 // The JetKVM Mini web page: QEMU (WebAssembly) running the official
 // firmware, with the device's web UI, its built-in display and buttons, and
-// the QEMU output. Plays the part of qemu/net/run.sh and its helpers
-// (host-proxy.py, panel-server.py, ble_phone.py) in the browser.
-/* global JetKVMConfig */
+// the QEMU output. The page is the device's surroundings: its network
+// (netstack.js), the browser that opens its UI (sw.js, webrtc.js), and the
+// phone that sets up its Wi-Fi (phone.js).
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -40,7 +40,7 @@ function serialText(s) {
 function note(s) { logLine(s, 'note'); }
 function status(s) { $('#status').textContent = s; }
 
-// --- front panel (st7789 chardev protocol, see panel-server.py) -------------
+// --- front panel (the st7789 chardev protocol: hw/display/st7789.c) ---------
 class Panel {
   constructor(port) {
     this.port = port; this.buf = new Uint8Array(0);
@@ -121,7 +121,7 @@ async function deviceFetch(msg, port) {
       body: new TextEncoder().encode('<meta http-equiv="refresh" content="3"><body style="font:15px system-ui;padding:2em;color:#555">The emulated JetKVM Mini is starting; this page reloads by itself...</body>') });
     return;
   }
-  // as host-proxy.py: the device only answers to its own address
+  // the device only answers to its own address (else 421)
   const headers = msg.headers.map(([k, v]) => {
     if (/^(origin|referer)$/i.test(k)) {
       try { const u = new URL(v); if (u.origin === location.origin) v = `http://${GUEST_IP}` + (k.toLowerCase() === 'origin' ? '' : u.pathname.replace(/^.*\/dev\//, '/') + u.search); } catch { /* keep */ }

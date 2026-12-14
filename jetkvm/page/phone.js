@@ -1,6 +1,5 @@
 // A phone running the JetKVM Wi-Fi setup over the ESP32-C5 model's BLE "air"
-// (QEMU "ble-chardev", here a wasm port): the JavaScript version of
-// qemu/net/ble_phone.py and of the phone panel of qemu/net/panel-server.py.
+// (QEMU "ble-chardev", here a wasm port), and its panel on the page.
 //
 // Air protocol, text lines:
 //   from QEMU  adv <adv hex|-> <scan response hex|-> / advstop /
@@ -318,7 +317,7 @@ const KNOWN_NETWORKS = [
   { ssid: 'QEMU-Guest', password: '', band: '2.4 GHz' },
 ];
 
-// The phone panel (as panel-server.py's)
+// The phone panel
 class Phone {
   constructor(port, el) {
     this.el = el; this.logs = [];
