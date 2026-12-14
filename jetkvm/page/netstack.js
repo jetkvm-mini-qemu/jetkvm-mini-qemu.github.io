@@ -380,9 +380,13 @@ export async function httpRequest(stack, { method = 'GET', path = '/', headers =
   for (const [k, v] of hs) head += `${k}: ${v}\r\n`;
   c.write(concat([enc.encode(head + '\r\n'), body || new Uint8Array(0)]));
   return new Promise((resolve, reject) => {
+    // Joining the chunks for every segment would copy the response over and
+    // over (the UI's files are up to hundreds of kB): with a Content-Length,
+    // wait until it is all there.
     const chunks = [];
-    let res = null, done = false;
+    let res = null, done = false, got = 0, want = 0;
     const tryParse = (final) => {
+      if (!final && want && got < want) return;
       const all = concat(chunks);
       if (!res) {
         const end = findSeq(all, [13, 10, 13, 10]);
@@ -397,6 +401,7 @@ export async function httpRequest(stack, { method = 'GET', path = '/', headers =
       const get = (n) => res.headers.find(([k]) => k.toLowerCase() === n)?.[1];
       const data = all.subarray(res.start);
       const cl = get('content-length');
+      if (cl !== undefined && !/chunked/i.test(get('transfer-encoding') || '')) want = res.start + +cl;
       if (method === 'HEAD' || res.status === 204 || res.status === 304) return finish(new Uint8Array(0));
       if (/chunked/i.test(get('transfer-encoding') || '')) {
         const b = dechunk(data);
@@ -413,7 +418,7 @@ export async function httpRequest(stack, { method = 'GET', path = '/', headers =
       c.close();
     };
     const fail = (why) => { if (!done) { done = true; reject(new Error(why)); c.abort('error'); } };
-    c.ondata = (d) => { chunks.push(d); tryParse(false); };
+    c.ondata = (d) => { chunks.push(d); got += d.length; tryParse(false); };
     c.onend = () => tryParse(true);
     c.onclose = (why) => { if (!done) tryParse(true); if (!done) fail(why || 'closed'); };
   });
