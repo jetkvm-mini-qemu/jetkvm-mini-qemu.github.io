@@ -76,6 +76,12 @@ tree at that tag, without its history), then, in order:
 - `web/` is static and relocatable: any path of any web server, over https
   or on localhost (the page needs a service worker and SharedArrayBuffer,
   which browsers give only to secure contexts). No special headers needed.
+- `make-page.py` puts the commit it builds from in the page's header (12
+  hex digits, linked to GitHub, `-dirty` with uncommitted changes).
+- The Pages workflow keeps the container image in the Actions cache
+  (`podman save` | zstd, 0.9 GB), keyed by `./container.sh --image-name`
+  (the hash of the Dockerfile and `build-deps.sh`): it is made again only
+  when those change, or when GitHub evicted it (a week unused).
 
 ## Building and running natively (for development and debugging)
 
@@ -244,6 +250,9 @@ keyboard LED reports.
   UI says "The browser cannot decode this video"). Without
   `MediaStreamTrackGenerator` (Firefox), frames are drawn on a canvas whose
   captured stream is the video track.
+- `index.html`: the header (the title links back to the start screen, the
+  commit, GitHub), the UI frame, the device's display and buttons, the
+  console; below 900 px (phones) one scrolling column instead of two.
 - `app.js`: start screen (board choice), QEMU arguments, UI frame (the shim
   makes the frame think it is at its site's root; full navigations that
   leave the page's folder are brought back under `dev/`), boot watchdog
@@ -282,7 +291,11 @@ Firefox, `keyboard.type()` loses Shift: hold it with `keyboard.down`):
 - WebRTC stability: one session for minutes (no "No data channel after
   10 s" reconnects), `?debug` logs the signaling;
 - boots in a row: the known bootloader hang (about 1 in 30, browser only)
-  must stay rare.
+  must stay rare;
+- phone: the same Ethernet flow with Playwright's `devices['Pixel 7']`
+  (412 px wide, mobile user agent: no test sound), the UI full width; and
+  with the browser on a fraction of a CPU core (`taskset` with busy loops
+  on the same core) for a slow device.
 
 Native profiling: `perf record` on `qemu-system-riscv32`; wasm: Node 24 with
 `--cpu-prof` on the module (Node 22 needs `--experimental-wasm-memory64`).
