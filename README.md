@@ -17,6 +17,15 @@ WebAssembly. It supports running unmodified JetKVM Mini firmwares.
 
 `build.sh` produces `web/`, self-contained, that can be served anywhere.
 
+## Disclaimer
+
+This is an independent project, not affiliated with, endorsed by or
+supported by [JetKVM](https://jetkvm.com/). JetKVM, JetKVM Mini, their
+names, logos, hardware and firmware are the intellectual property of
+JetKVM, which keeps all rights to them. The firmware is not distributed
+in this repository nor on the page: the page downloads the official
+images from JetKVM's update server.
+
 ## Credits
 
 - [QEMU](https://www.qemu.org/), upstream v11.2.0-rc4
