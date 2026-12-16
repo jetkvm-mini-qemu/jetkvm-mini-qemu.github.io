@@ -72,7 +72,7 @@
   .fw-side a { color: #60a5fa; }
   .fw-side code { font-size: 11.5px; }
   main { position: relative; min-height: 0; }
-  #ui { width: 100%; height: 100%; border: 0; background: #f8fafc; }
+  #ui { width: 100%; height: 100%; border: 0; background: var(--bg); }
   #waiting { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center;
              justify-content: center; background: var(--bg); padding: 24px; overflow: auto; }
   #waiting > div { width: min(940px, 100%); }
@@ -88,10 +88,10 @@
   /* a message in the UI's blank frame until the UI draws itself: on the
      Ethernet board from the boot, on both once the device is ready */
   #booting { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center;
-             justify-content: center; gap: 8px; padding: 24px; text-align: center; color: #0f172a; pointer-events: none; }
+             justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--fg); pointer-events: none; }
   body[data-board="ethernet"]:not(.restarting):not(.ui-up) #booting, body.ready:not(.ui-up) #booting { display: flex; }
   #booting h2 { margin: 0; font-size: 26px; font-weight: 600; }
-  #booting p { margin: 0; color: #475569; font-size: 16px; }
+  #booting p { margin: 0; color: var(--dim); font-size: 16px; }
   #right { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
   #device { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 12px; }
   .bezel { background: #0b0f17; border: 2px solid #283041; border-radius: 22px; padding: 14px; }
