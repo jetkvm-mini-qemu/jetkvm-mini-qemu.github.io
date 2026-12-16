@@ -85,6 +85,12 @@
   body.restarting #phone, body:not(.restarting) #restart-msg, body.restarting #wait-msg { display: none !important; }
   #waiting h2 { margin: 0 0 8px; font-size: 26px; font-weight: 600; }
   #waiting p { margin: 0; color: var(--dim); font-size: 16px; }
+  /* Ethernet board, while it boots: a message in the UI's blank frame */
+  #booting { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center;
+             justify-content: center; gap: 8px; padding: 24px; text-align: center; color: #0f172a; pointer-events: none; }
+  body[data-board="ethernet"]:not(.ready):not(.restarting) #booting { display: flex; }
+  #booting h2 { margin: 0; font-size: 26px; font-weight: 600; }
+  #booting p { margin: 0; color: #475569; font-size: 16px; }
   #right { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
   #device { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 12px; }
   .bezel { background: #0b0f17; border: 2px solid #283041; border-radius: 22px; padding: 14px; }
@@ -140,6 +146,10 @@
 </header>
 <main>
   <iframe id="ui" title="JetKVM web UI"></iframe>
+  <div id="booting">
+    <h2>Waiting for JetKVM Mini</h2>
+    <p>It is booting. Its web UI opens here once it is on the network.</p>
+  </div>
   <div id="waiting">
     <div>
       <div id="wait-msg">
