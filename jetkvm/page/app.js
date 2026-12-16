@@ -90,6 +90,12 @@ const JetKVM = window.JetKVM = {
   installShim(win) {
     const page = this;
     win.jetkvmShim = true;              // a document of the device (see watchFrame)
+    // the UI has drawn something: the "Waiting" message over the frame goes
+    const drawn = () => {
+      if (win.document.body?.innerText.trim()) document.body.classList.add('ui-up');
+      else win.setTimeout(drawn, 100);
+    };
+    drawn();
     // where the UI navigates to, for watchFrame
     win.navigation?.addEventListener('navigate', (e) => { page.lastNav = e.destination.url; });
     // the frame was opened at <page>/dev/...: show the UI its own path
@@ -242,7 +248,7 @@ async function start() {
       JetKVM.net.onRestart = () => {
         waitGen++;
         JetKVM.ready = false;
-        document.body.classList.remove('ready');
+        document.body.classList.remove('ready', 'ui-up');
         document.body.classList.add('restarting');
         status('device restarting...');
         $('#ui').src = 'about:blank';
